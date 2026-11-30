@@ -163,7 +163,7 @@ class Powerup {
     this.kind = kind;
     this.cx = cx;
     this.cy = cy;
-    this.life = 700; // 存在帧数
+    this.life = 1400; // 存在帧数（约 23s @60TPS，原 700 延长 2 倍）
   }
   update() { this.life--; }
   get dead() { return this.life <= 0; }

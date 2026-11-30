@@ -1,5 +1,6 @@
 // 坦克大战 · WebAudio 合成音频（无外部资源）
-// SFX + BGM 芯片音序器 · 双总线（音效/音乐）· 压缩器防削波 · 音量控制
+// 模仿经典 FC《坦克大战》：开局军号只播一次（不循环）+ 打击/爆炸音效
+// SFX + 单次 BGM · 双总线（音效/音乐）· 压缩器防削波 · 音量控制
 "use strict";
 
 const AudioSys = (() => {
@@ -7,11 +8,22 @@ const AudioSys = (() => {
   let comp = null;      // 动态压缩：多个爆炸叠加时防削波
   let sfxBus = null;    // 音效总线
   let musBus = null;    // 音乐总线
+  let musGate = null;   // 当前一曲的音乐闸门（stopBgm 可立刻掐断）
+  let bgmGen = 0;       // 代际号：防止旧音符在 stop 后继续调度
   let muted = false;
   let volume = 0.8;     // 总音量 0-1（持久化由 game 层负责）
 
   const SFX_LEVEL = 0.55;  // 音效总线基础增益
   const MUS_LEVEL = 0.42;  // 音乐总线基础增益
+
+  // 经典 FC 音高（近似）
+  const N = {
+    C3: 130.81, Ds3: 155.56, F3: 174.61, G3: 196.00, Gs3: 207.65, As3: 233.08,
+    C4: 261.63, E4: 329.63, G4: 392.00, Gs4: 415.30, As4: 466.16,
+    C5: 523.25, D5: 587.33, Ds5: 622.25, F5: 698.46, G5: 783.99,
+    Gs5: 830.61, A5: 880.00, As5: 932.33, B5: 987.77, C6: 1046.50,
+    D6: 1174.66, Ds6: 1244.51, E6: 1318.51, G6: 1567.98,
+  };
 
   function applyVolume() {
     if (sfxBus) sfxBus.gain.value = SFX_LEVEL * volume;
@@ -58,11 +70,30 @@ const AudioSys = (() => {
     o.stop(t0 + dur + 0.02);
   }
 
-  // 噪声爆发（爆炸/砖块）
-  function noise(dur, vol, cutoff, bus) {
+  // 固定音高短促方波（FC 打击感：掠拨式包络）
+  function blip(freq, dur, vol, when, type) {
     if (muted) return;
     const c = ac();
     if (!c) return;
+    const t0 = c.currentTime + (when || 0);
+    const o = c.createOscillator();
+    const g = c.createGain();
+    o.type = type || "square";
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.linearRampToValueAtTime(vol, t0 + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    o.connect(g).connect(sfxBus);
+    o.start(t0);
+    o.stop(t0 + dur + 0.02);
+  }
+
+  // 噪声爆发（爆炸/砖块）；可选扫频低通更接近 FC 爆炸
+  function noise(dur, vol, cutoff, bus, sweepTo) {
+    if (muted) return;
+    const c = ac();
+    if (!c) return;
+    const t0 = c.currentTime;
     const len = Math.floor(c.sampleRate * dur);
     const buf = c.createBuffer(1, len, c.sampleRate);
     const d = buf.getChannelData(0);
@@ -70,163 +101,129 @@ const AudioSys = (() => {
     const src = c.createBufferSource();
     src.buffer = buf;
     const g = c.createGain();
-    g.gain.value = vol;
+    g.gain.setValueAtTime(vol, t0);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
     const f = c.createBiquadFilter();
     f.type = "lowpass";
-    f.frequency.value = cutoff || 900;
+    f.frequency.setValueAtTime(cutoff || 900, t0);
+    if (sweepTo) f.frequency.exponentialRampToValueAtTime(Math.max(sweepTo, 40), t0 + dur);
     src.connect(f).connect(g).connect(bus || sfxBus);
-    src.start();
+    src.start(t0);
   }
 
   // 音阶序列（过场 / 通关旋律）
-  function jingle(notes) {
+  function jingle(notes, wave, vol) {
     if (muted) return;
     const c = ac();
     if (!c) return;
     let t = 0;
+    const w = wave || "square";
+    const v = vol == null ? 0.11 : vol;
     for (const [freq, dur] of notes) {
-      if (freq > 0) tone("square", freq, freq, dur * 0.92, 0.1, t);
+      if (freq > 0) {
+        const t0 = c.currentTime + t;
+        const o = c.createOscillator();
+        const g = c.createGain();
+        o.type = w;
+        o.frequency.value = freq;
+        // FC 式掠拨：响 80% 时值后立刻收
+        const on = Math.min(dur * 0.82, dur - 0.01);
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.linearRampToValueAtTime(v, t0 + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.001, t0 + Math.max(on, 0.02));
+        o.connect(g).connect(sfxBus);
+        o.start(t0);
+        o.stop(t0 + dur + 0.02);
+      }
       t += dur;
     }
   }
 
-  // ============ BGM 芯片音序器 ============
-  // 曲目定义：bpm + 若干通道（wave / vol / 每步音符，0=休止，-1=延长）
-  // 步长 = 八分音符。鼓通道用 noise 标记（0/1）。
-  const TRACKS = {
-    // 菜单：C 大调分解和弦，缓慢安神
-    menu: {
-      bpm: 92,
-      channels: [
-        { wave: "triangle", vol: 0.12, notes: [
-          523.25, 392, 329.63, 392, 523.25, 392, 329.63, 392,
-          440, 329.63, 261.63, 329.63, 440, 329.63, 261.63, 329.63,
-          349.23, 261.63, 220, 261.63, 349.23, 261.63, 220, 261.63,
-          392, 293.66, 246.94, 293.66, 392, 293.66, 246.94, 293.66,
-        ] },
-        { wave: "triangle", vol: 0.16, notes: [
-          130.81, 0, 0, 0, 0, 0, 0, 0,
-          110, 0, 0, 0, 0, 0, 0, 0,
-          87.31, 0, 0, 0, 0, 0, 0, 0,
-          98, 0, 0, 0, 0, 0, 0, 0,
-        ] },
-      ],
-    },
-    // 战斗：Am-F-G-E 进行，驱动感八分音符
-    battle: {
-      bpm: 150,
-      channels: [
-        { wave: "square", vol: 0.07, notes: [
-          440, 523.25, 659.25, 523.25, 440, 523.25, 659.25, 783.99,
-          349.23, 440, 523.25, 440, 349.23, 440, 523.25, 659.25,
-          392, 493.88, 587.33, 493.88, 392, 493.88, 587.33, 698.46,
-          329.63, 392, 493.88, 392, 659.25, 587.33, 493.88, 392,
-        ] },
-        { wave: "triangle", vol: 0.18, notes: [
-          110, 220, 110, 220, 110, 220, 110, 220,
-          87.31, 174.61, 87.31, 174.61, 87.31, 174.61, 87.31, 174.61,
-          98, 196, 98, 196, 98, 196, 98, 196,
-          82.41, 164.81, 82.41, 164.81, 82.41, 164.81, 82.41, 164.81,
-        ] },
-        { wave: "noise", vol: 0.045, notes: [
-          1, 0, 1, 0, 1, 0, 1, 1,
-          1, 0, 1, 0, 1, 0, 1, 1,
-          1, 0, 1, 0, 1, 0, 1, 1,
-          1, 0, 1, 0, 1, 0, 1, 1,
-        ] },
-      ],
-    },
-    // Boss：Phrygian 锯齿波固定音型，紧张压迫
-    boss: {
-      bpm: 172,
-      channels: [
-        { wave: "square", vol: 0.07, notes: [
-          659.25, 698.46, 659.25, 0, 493.88, 0, 0, 0,
-          659.25, 698.46, 783.99, 0, 698.46, 0, 659.25, 0,
-          659.25, 698.46, 659.25, 0, 493.88, 0, 0, 0,
-          830.61, 783.99, 698.46, 0, 659.25, 0, 587.33, 0,
-        ] },
-        { wave: "sawtooth", vol: 0.15, notes: [
-          82.41, 82.41, 164.81, 82.41, 87.31, 87.31, 174.61, 87.31,
-          82.41, 82.41, 164.81, 82.41, 87.31, 87.31, 174.61, 87.31,
-          82.41, 82.41, 164.81, 82.41, 87.31, 87.31, 174.61, 87.31,
-          92.5, 92.5, 185, 92.5, 98, 98, 196, 98,
-        ] },
-        { wave: "noise", vol: 0.06, notes: [
-          1, 0, 0, 1, 0, 0, 1, 0,
-          1, 0, 0, 1, 0, 0, 1, 0,
-          1, 0, 0, 1, 0, 0, 1, 0,
-          1, 0, 0, 1, 0, 0, 1, 1,
-        ] },
-      ],
-    },
-  };
-
-  const bgm = { name: null, timer: 0, step: 0, nextT: 0 };
-
-  function scheduleStep(tr, step, when, stepDur) {
-    for (const ch of tr.channels) {
-      const notes = ch.notes;
-      const f = notes[step % notes.length];
-      if (!f) continue;
-      if (muted) continue;
-      if (ch.wave === "noise") {
-        // 鼓点：短促低通噪声
-        const c = ctx;
-        const len = Math.floor(c.sampleRate * 0.05);
-        const buf = c.createBuffer(1, len, c.sampleRate);
-        const d = buf.getChannelData(0);
-        for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
-        const src = c.createBufferSource();
-        src.buffer = buf;
-        const g = c.createGain();
-        g.gain.setValueAtTime(ch.vol, when);
-        g.gain.exponentialRampToValueAtTime(0.001, when + 0.05);
-        const fl = c.createBiquadFilter();
-        fl.type = "lowpass";
-        fl.frequency.value = 420;
-        src.connect(fl).connect(g).connect(musBus);
-        src.start(when);
-      } else {
-        const c = ctx;
-        const o = c.createOscillator();
-        const g = c.createGain();
-        o.type = ch.wave;
-        o.frequency.value = f;
-        const dur = stepDur * 0.88;
-        g.gain.setValueAtTime(0.0001, when);
-        g.gain.linearRampToValueAtTime(ch.vol, when + 0.012);
-        g.gain.exponentialRampToValueAtTime(0.001, when + dur);
-        o.connect(g).connect(musBus);
-        o.start(when);
-        o.stop(when + dur + 0.02);
-      }
+  // ============ 开局军号（只播一次，不循环；经典 FC 行为）============
+  function stopBgm() {
+    bgmGen++;
+    if (musGate && ctx) {
+      try {
+        const t = ctx.currentTime;
+        musGate.gain.cancelScheduledValues(t);
+        musGate.gain.setValueAtTime(0, t);
+        musGate.disconnect();
+      } catch (_) { /* ignore */ }
+      musGate = null;
     }
   }
 
-  function startBgm(name) {
-    if (bgm.name === name) return;
-    stopBgm();
-    const c = ac();
-    if (!c || !TRACKS[name]) return;
-    bgm.name = name;
-    bgm.step = 0;
-    bgm.nextT = c.currentTime + 0.08;
-    bgm.timer = setInterval(() => {
-      if (!ctx || !bgm.name) return;
-      const tr = TRACKS[bgm.name];
-      const stepDur = 60 / tr.bpm / 2;
-      while (bgm.nextT < ctx.currentTime + 0.16) {
-        scheduleStep(tr, bgm.step, bgm.nextT, stepDur);
-        bgm.step = (bgm.step + 1) % tr.channels[0].notes.length;
-        bgm.nextT += stepDur;
-      }
-    }, 40);
+  function noteOn(bus, wave, freq, when, dur, vol) {
+    if (!freq || !bus) return;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = wave;
+    o.frequency.value = freq;
+    const on = Math.min(dur * 0.82, Math.max(dur - 0.01, 0.02));
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.linearRampToValueAtTime(vol, when + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.001, when + on);
+    o.connect(g).connect(bus);
+    o.start(when);
+    o.stop(when + dur + 0.02);
   }
 
-  function stopBgm() {
-    if (bgm.timer) { clearInterval(bgm.timer); bgm.timer = 0; }
-    bgm.name = null;
+  // 经典关卡开始军号：只播一遍（旋律 + 强拍低音），播完即止
+  function playStageFanfare() {
+    stopBgm();
+    const c = ac();
+    if (!c || muted) return;
+    const gate = c.createGain();
+    gate.gain.value = 1;
+    gate.connect(musBus);
+    musGate = gate;
+    const gen = bgmGen;
+    const u = 0.133; // 八分 ~133ms
+    const bar = u * 6;
+
+    const lead = [
+      N.C5, N.D5, N.Ds5, N.C5, N.D5, N.Ds5,
+      N.Ds5, N.F5, N.G5, N.Ds5, N.F5, N.G5,
+      N.F5, N.G5, N.A5, N.F5, N.G5, N.A5,
+      N.Gs5, N.As5, N.C6, N.Gs5, N.As5, N.C6,
+    ];
+    const bassOn = [
+      N.C3, 0, 0, N.C3, 0, 0,
+      N.Ds3, 0, 0, N.Ds3, 0, 0,
+      N.F3, 0, 0, N.F3, 0, 0,
+      N.Gs3, 0, 0, N.As3, 0, 0,
+    ];
+
+    const t0 = c.currentTime + 0.05;
+    if (gen !== bgmGen) return;
+
+    for (let i = 0; i < lead.length; i++) {
+      const when = t0 + i * u;
+      const b = bassOn[i];
+      if (b) {
+        noteOn(gate, "triangle", b, when, 0.035, 0.16);
+        noteOn(gate, "square", lead[i], when + 0.035, u - 0.035, 0.1);
+      } else {
+        noteOn(gate, "square", lead[i], when, u, 0.11);
+      }
+    }
+    const end = t0 + lead.length * u;
+    noteOn(gate, "triangle", N.G3, end, 0.035, 0.16);
+    noteOn(gate, "triangle", N.E4, end + 0.035, 0.04, 0.1);
+    noteOn(gate, "square", N.C6, end + 0.08, 0.30, 0.12);
+    noteOn(gate, "triangle", N.G3, end + 0.399, 0.035, 0.14);
+    noteOn(gate, "square", N.C6, end + 0.434, u, 0.1);
+    noteOn(gate, "square", N.C6, end + 0.434 + u, u, 0.1);
+    noteOn(gate, "square", N.C6, end + 0.434 + u * 2, u, 0.1);
+    noteOn(gate, "triangle", N.G3, end + bar, 0.035, 0.16);
+    noteOn(gate, "triangle", N.E4, end + bar + 0.035, 0.04, 0.1);
+    noteOn(gate, "square", N.C6, end + bar + 0.08, 0.36, 0.12);
+  }
+
+  // 兼容旧 API：battle = 开局军号一次；menu/boss = 静音（不循环）
+  function startBgm(name) {
+    if (name === "battle") playStageFanfare();
+    else stopBgm();
   }
 
   return {
@@ -241,32 +238,101 @@ const AudioSys = (() => {
     get volume() { return volume; },
     startBgm, stopBgm,
 
-    // ---- 基础音效 ----
-    fire:    () => tone("square", 880, 220, 0.08, 0.1),
-    hit:     () => tone("square", 200, 60, 0.1, 0.14),
-    brick:   () => noise(0.06, 0.12, 700),
-    steel:   () => tone("square", 1200, 800, 0.04, 0.07),
-    boom:    () => { noise(0.25, 0.22); tone("sine", 120, 30, 0.3, 0.18); },
-    bigBoom: () => { noise(0.5, 0.3); tone("sine", 90, 25, 0.6, 0.22); },
-    powerup: () => { tone("square", 440, 1320, 0.15, 0.1); },
-    life:    () => { tone("square", 660, 990, 0.1, 0.1); tone("square", 990, 1320, 0.1, 0.1, 0.1); },
-    spawn:   () => tone("sine", 200, 600, 0.12, 0.05),
-    pause:   () => tone("sine", 660, 440, 0.1, 0.08),
+    // ---- 基础音效（FC《坦克大战》打击感）----
+    // 开火：短促高方波下滑（经典「啵」一声）
+    fire: () => {
+      tone("square", 920, 280, 0.055, 0.11);
+      blip(460, 0.03, 0.05, 0.01);
+    },
+    // 命中未毁：闷响方波下砸
+    hit: () => {
+      blip(180, 0.07, 0.16);
+      tone("square", 140, 70, 0.09, 0.1);
+    },
+    // 砖墙碎裂：短噪声 + 高频砂砾
+    brick: () => {
+      noise(0.07, 0.16, 1400, null, 280);
+      blip(320, 0.04, 0.06);
+    },
+    // 钢墙反弹：尖锐金属叮
+    steel: () => {
+      blip(1680, 0.035, 0.09);
+      blip(1120, 0.05, 0.05, 0.02);
+    },
+    // 坦克爆炸：噪声扫频 + 低频下沉
+    boom: () => {
+      noise(0.28, 0.28, 2200, null, 120);
+      tone("square", 160, 40, 0.28, 0.16);
+      tone("triangle", 90, 28, 0.35, 0.14, 0.02);
+    },
+    // 大爆炸（基地/Boss）
+    bigBoom: () => {
+      noise(0.55, 0.34, 2600, null, 80);
+      tone("square", 120, 30, 0.5, 0.2);
+      tone("triangle", 70, 22, 0.6, 0.18, 0.03);
+      blip(220, 0.08, 0.08, 0.12);
+    },
+    // 道具：经典上行琶音颤音
+    powerup: () => {
+      jingle([
+        [N.G5, 0.05], [N.C6, 0.05], [N.E6, 0.05], [N.G6, 0.05],
+        [N.E6, 0.05], [N.G6, 0.05], [N.C6, 0.08], [N.E6, 0.12],
+      ], "square", 0.1);
+    },
+    life: () => {
+      jingle([
+        [N.C6, 0.07], [N.E6, 0.07], [N.G6, 0.07], [N.C6 * 2, 0.16],
+      ], "square", 0.1);
+    },
+    // 出生闪烁提示
+    spawn: () => {
+      blip(N.C5, 0.05, 0.06);
+      blip(N.G5, 0.06, 0.06, 0.06);
+      blip(N.C6, 0.08, 0.07, 0.12);
+    },
+    pause: () => tone("square", 660, 330, 0.1, 0.08),
 
-    menuMove:   () => tone("square", 500, 560, 0.04, 0.06),
-    menuSelect: () => jingle([[660, 0.07], [880, 0.1]]),
-    combo: (n) => tone("square", 500 + Math.min(n, 8) * 90, 700 + Math.min(n, 8) * 90, 0.06, 0.08),
-    alarm: () => { tone("sawtooth", 180, 420, 0.28, 0.14); tone("sawtooth", 180, 420, 0.28, 0.14, 0.36); },
-    bossHit: () => tone("square", 300, 180, 0.06, 0.1),
-    enrage:  () => jingle([[220, 0.09], [330, 0.09], [440, 0.12]]),
-    stageClear: () => jingle([[523, 0.1], [659, 0.1], [784, 0.1], [1047, 0.22]]),
-    gameOver:  () => jingle([[392, 0.16], [330, 0.16], [262, 0.16], [196, 0.35]]),
+    menuMove:   () => blip(520, 0.035, 0.06),
+    menuSelect: () => jingle([[N.G5, 0.06], [N.C6, 0.1]], "square", 0.09),
+    combo: (n) => blip(520 + Math.min(n, 8) * 85, 0.055, 0.085),
+    alarm: () => {
+      tone("square", 220, 440, 0.22, 0.12);
+      tone("square", 220, 440, 0.22, 0.12, 0.28);
+    },
+    bossHit: () => {
+      blip(260, 0.05, 0.12);
+      tone("square", 200, 90, 0.08, 0.1);
+    },
+    enrage: () => jingle([[N.Gs4, 0.08], [N.C5, 0.08], [N.Ds5, 0.1], [N.Gs5, 0.14]], "square", 0.1),
+    // 过关短音（与开局军号区分；原版无循环战斗曲）
+    stageClear: () => jingle([
+      [N.C5, 0.08], [N.Ds5, 0.08], [N.G5, 0.08], [N.C6, 0.2],
+    ], "square", 0.11),
+    gameOver: () => jingle([
+      [N.C5, 0.18], [N.G4, 0.18], [N.Ds5, 0.18], [N.C4, 0.42],
+    ], "square", 0.11),
 
     // ---- Boss 专属音效 ----
-    chargeWarn: () => { tone("sawtooth", 200, 720, 0.32, 0.12); tone("sawtooth", 200, 720, 0.32, 0.12, 0.38); },
-    chargeRush: () => { noise(0.45, 0.2, 320); tone("sawtooth", 55, 130, 0.45, 0.16); },
-    summon:     () => { tone("sine", 980, 320, 0.16, 0.1); tone("sine", 720, 240, 0.16, 0.08, 0.07); },
-    ringShot:   () => { noise(0.12, 0.1, 500); tone("square", 340, 150, 0.12, 0.1); },
-    hiScore:    () => jingle([[660, 0.08], [880, 0.08], [1100, 0.1], [1320, 0.24]]),
+    chargeWarn: () => {
+      tone("sawtooth", 180, 640, 0.3, 0.12);
+      tone("sawtooth", 180, 640, 0.3, 0.12, 0.36);
+    },
+    chargeRush: () => {
+      noise(0.42, 0.22, 400, null, 100);
+      tone("sawtooth", 55, 140, 0.42, 0.16);
+    },
+    summon: () => {
+      blip(N.As5, 0.06, 0.09);
+      blip(N.F5, 0.07, 0.08, 0.05);
+      blip(N.C5, 0.1, 0.08, 0.1);
+    },
+    ringShot: () => {
+      noise(0.1, 0.1, 600, null, 200);
+      tone("square", 360, 140, 0.1, 0.1);
+    },
+    hiScore: () => jingle([
+      [N.C5, 0.07], [N.D5, 0.07], [N.Ds5, 0.07],
+      [N.G5, 0.07], [N.C6, 0.07], [N.Ds6, 0.2],
+    ], "square", 0.11),
   };
 })();

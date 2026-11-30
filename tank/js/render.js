@@ -439,150 +439,238 @@ const Render = (() => {
     return cv;
   }
 
-  // ---- 道具贴图（12x12 手绘图标 + 徽章底座）----
+  // ---- 道具贴图（16x16 图标 + 分色圆角徽章）----
+  // 主题色：边框 / 光晕 / 底座渐变
+  const POWERUP_THEME = {
+    star:   { accent: "#ffd23f", soft: "#ffe9a0", deep: "#8a6a12" },
+    helmet: { accent: "#68d0e8", soft: "#b8eef8", deep: "#1a5a6a" },
+    bomb:   { accent: "#ff7043", soft: "#ffb199", deep: "#7a2a14" },
+    timer:  { accent: "#a78bfa", soft: "#d4c4ff", deep: "#3b2a6e" },
+    wall:   { accent: "#94a3b8", soft: "#dbe4ee", deep: "#334155" },
+    life:   { accent: "#ff5c7a", soft: "#ffb3c1", deep: "#7a1830" },
+  };
+
+  // 16x16：K 轮廓 · W 高光 · 其余为各图标主色阶（内容垂直居中）
   const POWERUP_ICONS = {
     star: [
-      ".....KK.....",
-      "....KYYK....",
-      "....KYYK....",
-      "....KYYK....",
-      "KKKKKYGYKKKK",
-      "KYYYYGGgYKKK",
-      "KYGGGGGGGgYK",
-      "KYGGgGGGgYKK",
-      ".KGGgKKGgKK.",
-      ".KGgK..KgKK.",
-      "..KK....KK..",
-      "............",
+      "................",
+      ".......KK.......",
+      "......KYWK......",
+      "......KYYK......",
+      "......KYyK......",
+      "..KKKKKYGKKKKK..",
+      ".KYYYYYGGGgYYYK.",
+      "KYWGGGGGGGGGgYYK",
+      "KYGGGgGGGgYYYYYK",
+      ".KYGgKKKGgYYYK..",
+      "..KGgK.KGgYYK...",
+      "...KK...KKKK....",
+      "................",
+      "................",
+      "................",
+      "................",
     ],
     helmet: [
-      "....KKKK....",
-      "...KYYYYK...",
-      "..KYYWYYYK..",
-      "..KYWYYYYK..",
-      ".KYWYYYYYYK.",
-      ".KYYYYYYYYK.",
-      "KYYYYYYYYYYK",
-      "KKKKKKKKKKKK",
-      "KKwYYYYYYwKK",
-      ".KKKKKKKKKK.",
-      "............",
-      "............",
+      "................",
+      "......KKKK......",
+      "....KKCCCCKK....",
+      "...KCCWCCCCCK...",
+      "..KCCWCCCCCCCCK.",
+      "..KCWCCCCCCCCCK.",
+      ".KCCCCCCCCCCCCK.",
+      "KCCCCCCCCCCCCCCK",
+      "KKKKKKKKKKKKKKKK",
+      "KCCssCCCCCCssCCK",
+      ".KCCCCCCCCCCCCK.",
+      "..KKKKKKKKKKKK..",
+      "................",
+      "................",
+      "................",
+      "................",
     ],
     bomb: [
-      "..........Y.",
-      ".........KYK",
-      "........KYOK",
-      "....KKK..KgK",
-      "...KBBBKKKK.",
-      "..KBwBBBBK..",
-      ".KBwBBBBBBK.",
-      ".KBwBBBBBBK.",
-      ".KBBBBBBBBK.",
-      ".KBBBBBBBBK.",
-      "..KBBBBBBK..",
-      "...KKKKKK...",
+      "................",
+      ".............YK.",
+      "............KYO.",
+      "...........KYOYK",
+      "......KKK..KyK..",
+      ".....KBBBKKKK...",
+      "....KBWBBBBBK...",
+      "...KBWBBBBBBBK..",
+      "...KBWBBBBBBBK..",
+      "...KBBBBBBBBBK..",
+      "...KBBBBBBBBBK..",
+      "....KBBBBBBBK...",
+      ".....KKKKKKK....",
+      "................",
+      "................",
+      "................",
     ],
     timer: [
-      "....KKKK....",
-      "...KYYYYK...",
-      "..KYWWWWYK..",
-      ".KYWWWWWWYK.",
-      ".KYWKKWWWYK.",
-      "KYWWKWWWWWYK",
-      "KYWWWWKWWWYK",
-      ".KYWWWWWWYK.",
-      "..KYWKKWYK..",
-      "...KYYYYK...",
-      "....KKKK....",
-      "............",
+      "................",
+      "......KKKK......",
+      "....KKVVVVKK....",
+      "...KVWWWWWWVK...",
+      "..KVWWKKWWWWVK..",
+      ".KVWWVKWWWWWWVK.",
+      "KVWWWWVKWWWWWWVK",
+      "KVWWWWWWKWWWWWVK",
+      ".KVWWWWWWWWWWVK.",
+      "..KVWWKKKWWWVK..",
+      "...KVWWWWWWVK...",
+      "....KKVVVVKK....",
+      "......KKKK......",
+      "................",
+      "................",
+      "................",
     ],
     wall: [
-      "KKKKKKKKKKKK",
-      "KRRRKRRRKRRK",
-      "KRRRKRRRKRRK",
-      "KmmmmmmmmmmK",
-      "KRRKRRRKRRRK",
-      "KRRKRRRKRRRK",
-      "KmmmmmmmmmmK",
-      "KRRRKRRRKRRK",
-      "KRRRKRRRKRRK",
-      "KmmmmmmmmmmK",
-      "KRRKRRRKRRRK",
-      "KKKKKKKKKKKK",
+      "................",
+      ".KKKKKKKKKKKKKK.",
+      ".KSSSKmSSSKmSSK.",
+      ".KSSSKmSSSKmSSK.",
+      ".KmmmmmmmmmmmmK.",
+      ".KmSSSKmSSSKmSK.",
+      ".KmSSSKmSSSKmSK.",
+      ".KmmmmmmmmmmmmK.",
+      ".KSSSKmSSSKmSSK.",
+      ".KSSSKmSSSKmSSK.",
+      ".KmmmmmmmmmmmmK.",
+      ".KmSSSKmSSSKmSK.",
+      ".KKKKKKKKKKKKKK.",
+      "................",
+      "................",
+      "................",
     ],
     life: [
-      "..KKK..KKK..",
-      ".KRRRKKRRRK.",
-      "KRWWRRRRRRRK",
-      "KRWWRRRRRRRK",
-      "KRWRRRRRRRRK",
-      "KRRRRRRRRRRK",
-      ".KRRRRRRRRK.",
-      "..KRRRRRRK..",
-      "...KRRRRK...",
-      "....KRRK....",
-      ".....KK.....",
-      "............",
+      "................",
+      "...KKK....KKK...",
+      "..KRRRKKKKRRRK..",
+      ".KRWWRRRRRRRRRK.",
+      ".KRWWRRRRRRRRRK.",
+      ".KRWRRRRRRRRRRK.",
+      ".KRRRRRRRRRRRRK.",
+      "..KRRRRRRRRRRK..",
+      "...KRRRRRRRRK...",
+      "....KRRRRRRK....",
+      ".....KRRRRK.....",
+      "......KRRK......",
+      ".......KK.......",
+      "................",
+      "................",
+      "................",
     ],
   };
 
-  // 图标字符 → 颜色（不随 tint 变化，各道具独立配色）
   const POWERUP_COLORS = {
-    K: "#14161a",
-    W: "#f4f6f8",
+    K: "#0e1014",
+    W: "#ffffff",
     Y: "#ffd23f",
-    y: "#b9901f",
-    G: "#f5e6a8",
-    g: "#c99b23",
-    R: "#e2574c",
-    r: "#a83a32",
-    B: "#2b3444",
-    O: "#ff8a3d",
-    m: "#c8ccd4",
-    w: "#9aa2ae",
+    y: "#c9a028",
+    G: "#ffe9a8",
+    g: "#d4a82a",
+    R: "#ff5c7a",
+    r: "#c23048",
+    B: "#2a3344",
+    O: "#ff9a4a",
+    C: "#7ad8ea",
+    c: "#3aa0b8",
+    s: "#4a90a0",
+    V: "#b8a0ff",
+    v: "#7a62d4",
+    S: "#c5d0dc",
+    m: "#6b7788",
   };
 
+  function roundRectPath(g, x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2);
+    g.beginPath();
+    g.moveTo(x + rr, y);
+    g.arcTo(x + w, y, x + w, y + h, rr);
+    g.arcTo(x + w, y + h, x, y + h, rr);
+    g.arcTo(x, y + h, x, y, rr);
+    g.arcTo(x, y, x + w, y, rr);
+    g.closePath();
+  }
+
   function powerupSprite(kind) {
-    const key = `pu2_${kind}`;
+    const key = `pu3_${kind}`;
     if (cache.has(key)) return cache.get(key);
 
-    const size = T * 1.5;
+    const theme = POWERUP_THEME[kind] || POWERUP_THEME.star;
+    const size = Math.round(T * 1.65);
     const cv = makeCanvas(size, size);
     const g = cv.getContext("2d");
+    const cx = size / 2, cy = size / 2;
 
-    // 发光底
-    const glow = g.createRadialGradient(size / 2, size / 2, size * 0.2, size / 2, size / 2, size * 0.7);
-    glow.addColorStop(0, "rgba(255,220,100,0.5)");
-    glow.addColorStop(1, "rgba(255,220,100,0)");
+    // 外圈柔光
+    const glow = g.createRadialGradient(cx, cy, size * 0.12, cx, cy, size * 0.52);
+    glow.addColorStop(0, withAlpha(theme.soft, 0.55));
+    glow.addColorStop(0.55, withAlpha(theme.accent, 0.22));
+    glow.addColorStop(1, withAlpha(theme.accent, 0));
     g.fillStyle = glow;
     g.fillRect(0, 0, size, size);
 
-    // 徽章底座：深底 + 金边 + 内框
-    const bx = size * 0.09, bw = size * 0.82;
-    g.fillStyle = "rgba(10,12,16,0.92)";
-    g.fillRect(bx, bx, bw, bw);
-    g.strokeStyle = "#ffd23f";
-    g.lineWidth = 2.5;
-    g.strokeRect(bx, bx, bw, bw);
-    g.strokeStyle = "rgba(255,210,63,0.4)";
-    g.lineWidth = 1;
-    g.strokeRect(bx + 4, bx + 4, bw - 8, bw - 8);
+    // 圆角徽章底座
+    const pad = size * 0.11;
+    const bw = size - pad * 2;
+    const br = size * 0.18;
+    const body = g.createLinearGradient(pad, pad, pad, pad + bw);
+    body.addColorStop(0, "#1c222c");
+    body.addColorStop(0.45, "#12161c");
+    body.addColorStop(1, "#0a0c10");
+    roundRectPath(g, pad, pad, bw, bw, br);
+    g.fillStyle = body;
+    g.fill();
 
-    // 12x12 图标（居中，占底座约 68%）
+    // 顶部微高光
+    g.save();
+    roundRectPath(g, pad + 1, pad + 1, bw - 2, bw * 0.42, br - 1);
+    g.clip();
+    const sheen = g.createLinearGradient(pad, pad, pad, pad + bw * 0.42);
+    sheen.addColorStop(0, "rgba(255,255,255,0.16)");
+    sheen.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = sheen;
+    g.fillRect(pad, pad, bw, bw * 0.42);
+    g.restore();
+
+    // 彩色描边 + 内环
+    roundRectPath(g, pad + 0.5, pad + 0.5, bw - 1, bw - 1, br);
+    g.strokeStyle = theme.accent;
+    g.lineWidth = 2.4;
+    g.stroke();
+    roundRectPath(g, pad + 4, pad + 4, bw - 8, bw - 8, br - 3);
+    g.strokeStyle = withAlpha(theme.soft, 0.35);
+    g.lineWidth = 1;
+    g.stroke();
+
+    // 角点装饰（四角小点）
+    g.fillStyle = withAlpha(theme.accent, 0.85);
+    const dots = [
+      [pad + 6, pad + 6], [pad + bw - 6, pad + 6],
+      [pad + 6, pad + bw - 6], [pad + bw - 6, pad + bw - 6],
+    ];
+    for (const [dx, dy] of dots) {
+      g.beginPath();
+      g.arc(dx, dy, 1.4, 0, Math.PI * 2);
+      g.fill();
+    }
+
+    // 16x16 图标
     const art = POWERUP_ICONS[kind];
     if (art) {
-      const ipx = (bw - 8) / 12;
-      const ox = bx + 4, oy = bx + 4;
-      for (let y = 0; y < 12; y++) {
+      const inset = 7;
+      const ipx = (bw - inset * 2) / 16;
+      const ox = pad + inset, oy = pad + inset;
+      for (let y = 0; y < 16; y++) {
         const row = art[y] || "";
-        for (let x = 0; x < 12; x++) {
+        for (let x = 0; x < 16; x++) {
           const ch = row[x];
-          if (ch === ".") continue;
+          if (!ch || ch === ".") continue;
           const fill = POWERUP_COLORS[ch];
           if (!fill) continue;
           g.fillStyle = fill;
-          g.fillRect(ox + x * ipx, oy + y * ipx, ipx, ipx);
+          g.fillRect(ox + x * ipx, oy + y * ipx, ipx + 0.3, ipx + 0.3);
         }
       }
     }
@@ -1024,26 +1112,47 @@ const Render = (() => {
 
   function drawPowerup(kind, cx, cy) {
     if (!ctx) return;
-    const size = T * 1.5;
-    const blink = Math.floor(Date.now() / 200) % 5 === 4;
-    if (blink) return;
-    const bob = Math.sin(Date.now() / 300) * 2;
-    // 旋转扫光（徽章高光绕行）
-    const ang = Date.now() / 600;
-    const r = size * 0.42;
-    const hx = cx * T + T * 0.5 + Math.cos(ang) * r;
-    const hy = cy * T + T * 0.5 + Math.sin(ang) * r;
+    const theme = POWERUP_THEME[kind] || POWERUP_THEME.star;
+    const size = T * 1.65;
+    const t = Date.now();
+    // 柔脉冲（不再整格闪灭，避免难认）
+    const pulse = 0.92 + Math.sin(t / 280) * 0.08;
+    const bob = Math.sin(t / 340) * 2.4;
+    const px = cx * T + T * 0.5;
+    const py = cy * T + T * 0.5 + bob;
+
     ctx.save();
-    ctx.globalAlpha = 0.5;
-    const grad = ctx.createRadialGradient(hx, hy, 0, hx, hy, size * 0.3);
-    grad.addColorStop(0, "rgba(255,240,180,0.9)");
-    grad.addColorStop(1, "rgba(255,240,180,0)");
+    // 脚下椭圆阴影
+    ctx.fillStyle = "rgba(0,0,0,0.35)";
+    ctx.beginPath();
+    ctx.ellipse(px, py + size * 0.38, size * 0.28, size * 0.08, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 旋转扫光
+    const ang = t / 520;
+    const r = size * 0.38;
+    const hx = px + Math.cos(ang) * r;
+    const hy = py + Math.sin(ang) * r;
+    const grad = ctx.createRadialGradient(hx, hy, 0, hx, hy, size * 0.32);
+    grad.addColorStop(0, withAlpha(theme.soft, 0.75));
+    grad.addColorStop(1, withAlpha(theme.accent, 0));
+    ctx.globalAlpha = 0.55;
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(hx, hy, size * 0.3, 0, Math.PI * 2);
+    ctx.arc(hx, hy, size * 0.32, 0, Math.PI * 2);
     ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // 徽章本体（轻微呼吸缩放）
+    const drawSize = size * pulse;
+    ctx.drawImage(
+      powerupSprite(kind),
+      px - drawSize / 2,
+      py - drawSize / 2,
+      drawSize,
+      drawSize
+    );
     ctx.restore();
-    ctx.drawImage(powerupSprite(kind), cx * T - T * 0.25, cy * T - T * 0.25 + bob, size, size);
   }
 
   return {

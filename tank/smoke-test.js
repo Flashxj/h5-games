@@ -569,6 +569,46 @@ if (G) {
     check("全军覆没判定不弹到菜单上", G.debug().state === "menu");
   }
 
+  // 过关各 +1 命
+  {
+    G.debug().startGame(1);
+    advance(1600);
+    const before = G.debug().players[0].lives;
+    const d = G.debug();
+    d.spawnQueue.length = 0;
+    for (const e of d.enemies) { e.alive = false; e.bullets.length = 0; e.dying = 0; }
+    d.enemies.length = 0;
+    ticks(5);
+    check("过关后状态为 clear", G.debug().state === "clear");
+    check("过关我方 +1 命", G.debug().players[0].lives === before + 1);
+    G.debug().backToMenu();
+    ticks(5);
+  }
+
+  // 双人借命：P1 无剩余命时可消耗 P2 的命重生
+  {
+    G.debug().startGame(2);
+    advance(1600);
+    const d = G.debug();
+    d.players[0].shield = 0;
+    d.players[0].spawnFx = 0;
+    d.players[0].lives = 1; // 死后无库存 → 向 P2 借命
+    d.players[0].alive = true;
+    d.players[1].lives = 3;
+    const p2Before = d.players[1].lives;
+    G.bulletHit({
+      x: d.players[0].cx + 0.5, y: d.players[0].cy + 0.5, dir: 2,
+      owner: "enemy", power: 1, speed: 0.1, dead: false,
+    });
+    check("借命后队友生命 -1", d.players[1].lives === p2Before - 1);
+    check("借命后未立刻判负", G.debug().state === "play");
+    // 等重生计时结束（需处于 play 才会扣复活计时）
+    ticks(CFG.RESPAWN_DELAY + 5);
+    check("借命后 P1 重生", G.debug().players[0].alive === true);
+    G.debug().backToMenu();
+    ticks(5);
+  }
+
   // 困难难度 = 经典单层薄墙
   key("ArrowRight");
   check("右方向键切回标准", G.debug().difficulty === "normal");

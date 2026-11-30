@@ -321,7 +321,6 @@ const Game = (() => {
     FX.explosion(13, 2, true, "#c04a55");
     AudioSys.spawn();
     AudioSys.alarm();
-    AudioSys.startBgm("boss");
     syncHud();
   }
 
@@ -733,6 +732,11 @@ const Game = (() => {
     syncHud();
   }
 
+  function partnerOf(p) {
+    if (mode !== 2 || !p) return null;
+    return players[p.kind === "p1" ? 1 : 0] || null;
+  }
+
   function killPlayer(p) {
     p.alive = false;
     const c = p.center();
@@ -742,7 +746,21 @@ const Game = (() => {
     p.lives--;
     p.level = 0;
     combo = 0;
-    if (p.lives > 0) respawnTimers[p.kind === "p1" ? 1 : 2] = CFG.RESPAWN_DELAY;
+    const idx = p.kind === "p1" ? 1 : 2;
+    if (p.lives > 0) {
+      respawnTimers[idx] = CFG.RESPAWN_DELAY;
+    } else {
+      p.lives = 0;
+      // 双人：自己没命时向队友借 1 命重生
+      const other = partnerOf(p);
+      if (other && other.lives > 0) {
+        other.lives--;
+        respawnTimers[idx] = CFG.RESPAWN_DELAY;
+        const from = other.kind === "p1" ? "P1" : "P2";
+        const to = p.kind === "p1" ? "P1" : "P2";
+        FX.text(c.x, c.y - 0.6, `${to} 借 ${from} 命!`, "#68d0e8", 12);
+      }
+    }
     syncHud();
     checkGameOver();
   }
@@ -759,13 +777,23 @@ const Game = (() => {
     setTimeout(() => { if (id === runId && eagle.dead) gameOver("基地被毁"); }, 800);
   }
 
+  function playerStillInFight(p) {
+    if (!p) return false;
+    if (p.alive || p.lives > 0) return true;
+    const idx = p.kind === "p1" ? 1 : 2;
+    if (respawnTimers[idx] > 0) return true;
+    // 尚可向队友借命
+    const other = partnerOf(p);
+    return !!(other && other.lives > 0);
+  }
+
   function checkGameOver() {
-    const alive = players.filter(p => p && (p.alive || p.lives > 0));
+    const alive = players.filter(playerStillInFight);
     if (alive.length === 0) {
       const id = runId;
       setTimeout(() => {
         if (id !== runId) return;
-        if (players.filter(p => p && (p.alive || p.lives > 0)).length === 0) gameOver("全军覆没");
+        if (players.filter(playerStillInFight).length === 0) gameOver("全军覆没");
       }, 900);
     }
   }
@@ -848,9 +876,10 @@ const Game = (() => {
     for (let i = 1; i <= mode; i++) {
       const p = players[i - 1];
       if (!p) continue;
+      p.lives++; // 过关：各方 +1 命
       const lb = p.lives * 500;
       p.score += lb + 1000;
-      bonusLines.push(`P${i} 生命奖励 +${lb} · 基地完好 +1000`);
+      bonusLines.push(`P${i} 过关生命 +1 · 生命奖励 +${lb} · 基地完好 +1000`);
     }
     const reached = stage + 2;
     if (reached > best) { best = reached; localStorage.setItem("tank_best", best); }
@@ -1058,7 +1087,6 @@ const Game = (() => {
         AudioSys.bigBoom();
         boss = null;
         bossDefeated = true;
-        AudioSys.startBgm("battle");
       }
     }
 
@@ -1327,7 +1355,7 @@ const Game = (() => {
     } else if (state === "paused") {
       hideAllExcept(null);
       state = "play";
-      AudioSys.startBgm(boss && boss.alive ? "boss" : "battle");
+      // 原版开局军号只播一次，恢复暂停不重播
     }
   }
 
@@ -1343,7 +1371,7 @@ const Game = (() => {
     FX.reset();
     hideAllExcept("ov-menu");
     menuSelect(0);
-    AudioSys.startBgm("menu");
+    AudioSys.stopBgm();
     syncHud();
   }
 
@@ -1575,7 +1603,7 @@ const Game = (() => {
     refreshGamepadUi(0);
     refreshDiffRow();
     menuSelect(0);
-    AudioSys.startBgm("menu"); // 浏览器自动播放策略下将在首次交互后发声
+    // 菜单无 BGM；开局军号在进关时由 startBgm("battle") 播一次
     syncHud();
     last = Date.now();
     requestAnimationFrame(frame);
