@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="description" content="坦克大战 · 现代化复刻：12 个手工关卡、Boss 战、无尽模式、双人合作">
+<meta name="theme-color" content="#0a0c10">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='18' fill='%230a0c10'/%3E%3Crect x='18' y='30' width='64' height='46' rx='6' fill='%23e8c93f'/%3E%3Crect x='10' y='26' width='8' height='54' rx='3' fill='%23a8892a'/%3E%3Crect x='82' y='26' width='8' height='54' rx='3' fill='%23a8892a'/%3E%3Crect x='44' y='8' width='12' height='30' rx='3' fill='%23f5f5f5'/%3E%3C/svg%3E">
+<title>坦克大战 · TANK BATTLE</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <h1 class="logo">坦克大战<span>BATTLE CITY · REFORGED</span></h1>
+  <div class="top-stats">
+    <div class="stat"><span class="stat-label">关卡</span><span class="stat-value" id="hud-stage">-</span></div>
+    <div class="stat"><span class="stat-label">历史最远</span><span class="stat-value" id="hud-best">-</span></div>
+    <div class="stat"><span class="stat-label">难度</span><span class="stat-value" id="hud-diff">标准</span></div>
+  </div>
+</header>
+
+<main>
+  <div class="game-layout">
+    <div class="board-wrap" id="board-wrap">
+      <canvas id="board" width="416" height="416"></canvas>
+
+      <!-- CRT 扫描线 + 暗角（可开关） -->
+      <div class="crt" id="crt-layer"></div>
+
+      <!-- BOSS 警报横幅 -->
+      <div id="boss-warn" class="boss-warn hidden"><span id="boss-warn-text">⚠ 重型坦克逼近 ⚠</span></div>
+
+      <!-- 手柄连接提示 -->
+      <div id="gp-toast" class="gp-toast"></div>
+
+      <!-- 主菜单 -->
+      <div id="ov-menu" class="overlay">
+        <div class="overlay-card menu-card">
+          <div class="menu-title">坦克大战</div>
+          <div class="menu-sub">BATTLE CITY · REFORGED</div>
+          <button class="menu-btn selected" data-mode="0">单人闯关</button>
+          <button class="menu-btn" data-mode="1">双人合作</button>
+          <button class="menu-btn" data-mode="2">关卡选择</button>
+          <div class="diff-row" id="diff-row">
+            <span class="diff-label">难度</span>
+            <button class="diff-opt" data-diff="easy">简单</button>
+            <button class="diff-opt active" data-diff="normal">标准</button>
+            <button class="diff-opt" data-diff="hard">困难</button>
+          </div>
+          <div class="menu-best">最远抵达 <b id="menu-best">第 1 关</b></div>
+          <div class="menu-help">
+            <div><b>P1</b>：W A S D 移动 · 空格 开火</div>
+            <div><b>P2</b>：↑ ↓ ← → 移动 · 回车 开火</div>
+            <div><b>手柄</b>：摇杆/十字键 移动 · A 开火 · Start 暂停</div>
+            <div><b>双人</b>：键盘 → P1 · 手柄① → P2</div>
+            <div><b>← →</b> 难度 · <b>P</b> 暂停 · <b>M</b> 静音 · <b>Esc</b> 返回</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 关卡选择 -->
+      <div id="ov-stages" class="overlay hidden">
+        <div class="overlay-card stages-card">
+          <h2>选择关卡</h2>
+          <div class="stage-sub" id="stage-best"></div>
+          <div id="stage-grid" class="stage-grid"></div>
+          <div class="stage-hint">↑ ↓ ← → 选择 · 回车 / A 确认 · Esc / B 返回</div>
+        </div>
+      </div>
+
+      <!-- 关卡过场 -->
+      <div id="ov-intro" class="overlay thin hidden">
+        <div class="stage-banner">
+          <div class="banner-stage">第 <span id="intro-num">1</span> 关</div>
+          <div class="banner-name" id="intro-name">经典演武场</div>
+          <div class="banner-sub" id="intro-sub">CLASSIC YARD</div>
+        </div>
+      </div>
+
+      <!-- 暂停 -->
+      <div id="ov-pause" class="overlay hidden">
+        <div class="overlay-card">
+          <h2>已暂停</h2>
+          <button id="btn-resume" class="btn primary big">继续游戏</button>
+          <button id="btn-restart" class="btn">重新本关</button>
+          <button id="btn-quit" class="btn">返回菜单</button>
+        </div>
+      </div>
+
+      <!-- 过关 -->
+      <div id="ov-clear" class="overlay hidden">
+        <div class="overlay-card clear-card">
+          <h2 class="clear-h2">过关！</h2>
+          <div id="clear-stats" class="clear-stats"></div>
+          <button id="btn-next" class="btn primary big">下一关 →</button>
+        </div>
+      </div>
+
+      <!-- 游戏结束 -->
+      <div id="ov-over" class="overlay hidden">
+        <div class="overlay-card">
+          <div class="over-title" id="over-title">GAME OVER</div>
+          <div class="over-reason" id="over-reason"></div>
+          <div id="over-stats" class="clear-stats"></div>
+          <div id="over-rank" class="over-rank"></div>
+          <button id="btn-retry" class="btn primary big">重试本关</button>
+          <button id="btn-back" class="btn">返回菜单</button>
+        </div>
+      </div>
+
+      <!-- 触屏控制 -->
+      <div id="touch-ui" class="touch-ui hidden">
+        <div id="tc-pad" class="tc-pad"><div id="tc-stick" class="tc-stick"></div></div>
+        <button id="tc-fire" class="tc-fire">FIRE</button>
+        <button id="tc-pause" class="tc-pause">II</button>
+      </div>
+    </div>
+
+    <aside class="sidebar">
+      <div class="panel">
+        <div class="panel-title">剩余敌人 <span id="enemy-count">20</span></div>
+        <div class="bar"><div class="bar-fill" id="enemy-bar"></div></div>
+        <div id="enemy-icons" class="enemy-icons"></div>
+      </div>
+
+      <div class="panel boss-panel hidden" id="boss-panel">
+        <div class="panel-title danger"><i>⚠</i> <span id="boss-name">BOSS</span></div>
+        <div class="bar boss-bar"><div class="bar-fill hp" id="boss-hp"></div></div>
+        <div class="boss-hp-text" id="boss-hp-text"></div>
+      </div>
+
+      <div class="panel" id="panel-p1">
+        <div class="panel-head"><i class="tank-chip p1"></i>玩家一</div>
+        <div class="row"><span>得分</span><b id="p1-score">0</b></div>
+        <div class="row"><span>生命</span><b id="p1-lives">5</b></div>
+        <div class="row"><span>火力</span><b id="p1-weapon">标准</b></div>
+        <div class="pips" id="p1-pips"><i></i><i></i><i></i><i></i></div>
+      </div>
+
+      <div class="panel" id="panel-p2">
+        <div class="panel-head"><i class="tank-chip p2"></i>玩家二</div>
+        <div class="row"><span>得分</span><b id="p2-score">-</b></div>
+        <div class="row"><span>生命</span><b id="p2-lives">-</b></div>
+        <div class="row"><span>火力</span><b id="p2-weapon">-</b></div>
+        <div class="pips" id="p2-pips"><i></i><i></i><i></i><i></i></div>
+      </div>
+
+      <div class="combo-chip" id="combo-chip">COMBO x2</div>
+
+      <div class="panel">
+        <div class="ctl"><span>P1</span><em>WASD + 空格</em></div>
+        <div class="ctl"><span>P2</span><em>方向键 + 回车 / 手柄①</em></div>
+        <div class="ctl"><span>系统</span><em>P 暂停 · M 静音</em></div>
+        <div class="ctl hidden" id="gp-ctl"><span>🎮 手柄</span><em id="gp-ctl-text">已连接</em></div>
+        <div class="ctl vol-ctl"><span>音量</span><input type="range" id="vol-slider" min="0" max="100" step="1" value="80"></div>
+      </div>
+
+      <div class="actions">
+        <button id="btn-pause" class="btn">⏸ 暂停</button>
+        <button id="btn-home" class="btn">菜单</button>
+        <button id="btn-mute" class="btn" title="音效开关">🔊</button>
+        <button id="btn-crt" class="btn active" title="CRT 滤镜开关">CRT</button>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="footer">
+    <span>保卫基地老鹰 · 消灭每关敌军即可过关</span>
+    <span>道具：★火力 ⛑护盾 ✹清场 ⏱冻结 ▦钢墙 ♥加命</span>
+  </footer>
+</main>
+
+<script src="js/config.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/effects.js"></script>
+<script src="js/entities.js"></script>
+<script src="js/render.js"></script>
+<script src="js/gamepad.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>

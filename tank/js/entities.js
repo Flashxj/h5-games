@@ -1,0 +1,170 @@
+// 坦克大战 · 实体类（坦克 / 子弹 / 道具）
+"use strict";
+
+// 方向: 0上 1右 2下 3左
+const DIRS = [
+  { x: 0, y: -1 },
+  { x: 1, y: 0 },
+  { x: 0, y: 1 },
+  { x: -1, y: 0 },
+];
+
+// 8 方向（前 4 个与 DIRS 一致，4-7 为对角线）——弹幕 Boss 的环形散射用
+const DIRS8 = [
+  { x: 0, y: -1 }, { x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 },
+  { x: 0.7071, y: -0.7071 }, { x: 0.7071, y: 0.7071 }, { x: -0.7071, y: 0.7071 }, { x: -0.7071, y: -0.7071 },
+];
+
+// 阵营配色：玩家亮金/亮青，敌军统一暖红系（ dusty 玫瑰 → 绯红），
+// 与玩家色相拉开，避免 e4 金色撞 P1、e3 绿色撞 P2/草丛
+const TANK_COLORS = {
+  p1: "#e8c93f", p2: "#68d0e8",
+  e1: "#a8767e", e2: "#c98f96", e3: "#8a5f9e", e4: "#c94a52",
+  boss: "#c04a55",
+};
+
+class Tank {
+  constructor(kind, cx, cy, dir) {
+    this.kind = kind;         // p1 / p2 / e1~e4 / boss
+    this.cx = cx; this.cy = cy; // 格坐标（浮点，左上角）
+    this.dir = dir;
+    this.moving = false;
+    this.frame = 0;           // 履带动画帧
+    this.alive = true;
+    this.spawnFx = 30;        // 出生星光帧
+    this.size = 1;            // 占格数（boss=2）
+    this.shield = kind === "p1" || kind === "p2" ? CFG.SHIELD_TIME : 0;
+    this.hitFlash = 0;        // 受击白闪
+
+    // 玩家属性
+    this.level = 0;           // 火力等级 0-3
+    this.bullets = [];
+    this.cooldown = 0;
+
+    // 敌人属性
+    this.type = 0;
+    this.speed = CFG.ENEMY_SLOW;
+    this.hp = 1;
+    this.powerup = false;
+    this.aiTimer = 0;
+    this.aiDir = dir;
+
+    // Boss 属性
+    this.maxHp = 0;
+    this.phase = 1;
+    this.dying = 0;
+  }
+
+  isEnemy() { return this.kind[0] === "e" || this.kind === "boss"; }
+  isPlayer() { return this.kind === "p1" || this.kind === "p2"; }
+  color() { return TANK_COLORS[this.kind] || "#9c9c9c"; }
+
+  center() {
+    return { x: this.cx + this.size / 2, y: this.cy + this.size / 2 };
+  }
+
+  fire(speed, opts) {
+    opts = opts || {};
+    if (this.cooldown > 0 || !this.alive) return false;
+    const maxB = this.isPlayer() ? (this.level >= 2 ? 2 : 1) : (this.kind === "boss" ? 3 : 1);
+    const mine = this.bullets.filter(b => !b.dead).length;
+    if (mine >= maxB) return false;
+    const d = DIRS[this.dir];
+    const off = this.size === 2 ? 0.8 : 0.4;
+    this.bullets.push(new Bullet(
+      this.cx + this.size / 2 + d.x * off - 0.03,
+      this.cy + this.size / 2 + d.y * off - 0.03,
+      this.dir,
+      speed,
+      this.isEnemy() ? "enemy" : "player",
+      this.level >= 3 || opts.power === 2 ? 2 : 1
+    ));
+    // 玩家冷却：火力等级 ≥1（速射）缩短；Boss 弹容更大
+    this.cooldown = this.isEnemy() ? (this.kind === "boss" ? 30 : 40 + Math.random() * 40)
+      : (this.level >= 1 ? 8 : 12);
+    if (this.isPlayer()) AudioSys.fire();
+    FX.muzzle(this.cx + this.size / 2 + d.x * (this.size / 2 + 0.15),
+      this.cy + this.size / 2 + d.y * (this.size / 2 + 0.15), this.dir);
+    return true;
+  }
+
+  // Boss 专用：多向散射（相对朝向）
+  fireSpread(speed, angles, power) {
+    if (!this.alive) return;
+    const dirs = angles.map(a => (this.dir + a + 4) % 4);
+    const seen = new Set();
+    for (const dir of dirs) {
+      if (seen.has(dir)) continue;
+      seen.add(dir);
+      const d = DIRS[dir];
+      this.bullets.push(new Bullet(
+        this.cx + 1 + d.x * 1.05,
+        this.cy + 1 + d.y * 1.05,
+        dir, speed, "enemy", power || 2
+      ));
+    }
+  }
+
+  // Boss 专用：绝对方向环形散射（支持 8 向对角，弹幕 Boss 用）
+  fireRing(speed, dirs, power) {
+    if (!this.alive) return;
+    for (const dir of dirs) {
+      const d = DIRS8[dir] || DIRS[dir % 4];
+      this.bullets.push(new Bullet(
+        this.cx + 1 + d.x * 1.0,
+        this.cy + 1 + d.y * 1.0,
+        dir, speed, "enemy", power || 1
+      ));
+    }
+  }
+
+  updateBullets() {
+    for (const b of this.bullets) b.update();
+    this.bullets = this.bullets.filter(b => !b.dead);
+    if (this.cooldown > 0) this.cooldown--;
+    if (this.hitFlash > 0) this.hitFlash--;
+  }
+}
+
+class Bullet {
+  constructor(x, y, dir, speed, owner, power) {
+    this.x = x; this.y = y;
+    this.dir = dir;       // 0-3 直向（坦克）；4-7 对角（弹幕 Boss）
+    this.speed = speed;
+    this.owner = owner;   // "player" | "enemy"
+    this.power = power;   // 1 普通 / 2 穿甲（破钢、双倍伤害）
+    this.dead = false;
+    this.trail = [{ x, y }];
+  }
+
+  update() {
+    const d = DIRS8[this.dir] || DIRS[this.dir];
+    // 对角方向分量归一化，保持与直向相同的标量速度
+    const k = this.dir >= 4 ? Math.SQRT1_2 : 1;
+    const v = this.speed * k;
+    // 分步移动防穿透
+    const steps = Math.max(1, Math.ceil(v / 0.05));
+    for (let i = 0; i < steps && !this.dead; i++) {
+      this.x += (d.x * v) / steps;
+      this.y += (d.y * v) / steps;
+      Game.bulletHit(this);
+    }
+    if (!this.dead) {
+      this.trail.unshift({ x: this.x, y: this.y });
+      if (this.trail.length > 5) this.trail.length = 5;
+    }
+  }
+}
+
+const POWERUP_KINDS = ["star", "helmet", "bomb", "timer", "wall", "life"];
+
+class Powerup {
+  constructor(kind, cx, cy) {
+    this.kind = kind;
+    this.cx = cx;
+    this.cy = cy;
+    this.life = 700; // 存在帧数
+  }
+  update() { this.life--; }
+  get dead() { return this.life <= 0; }
+}

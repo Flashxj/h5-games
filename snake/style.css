@@ -1,0 +1,322 @@
+/* ============ 全局 ============ */
+:root {
+  --bg: #0f172a;
+  --bg-soft: #1e293b;
+  --panel: #16213b;
+  --border: #2b3a5e;
+  --text: #e2e8f0;
+  --muted: #94a3b8;
+  --green: #4ade80;
+  --green-dark: #16a34a;
+  --gold: #fbbf24;
+  --red: #f87171;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui,
+    -apple-system, sans-serif;
+  background: radial-gradient(1200px 800px at 50% -10%, #1b2a4a 0%, var(--bg) 60%);
+  color: var(--text);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+  padding: 16px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.app {
+  width: min(640px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  /* 空间足够时垂直居中，内容超高时改为顶部对齐，避免顶部被裁切 */
+  margin-block: auto;
+}
+
+/* ============ 顶栏 ============ */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.title {
+  font-size: 26px;
+  letter-spacing: 1px;
+  background: linear-gradient(90deg, var(--green), #a7f3d0);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.stats {
+  display: flex;
+  gap: 10px;
+}
+
+.stat {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 6px 14px;
+  text-align: center;
+  min-width: 72px;
+}
+
+.stat-label {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.stat-value {
+  display: block;
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+#score { color: var(--green); }
+#best { color: var(--gold); }
+#length { color: #7dd3fc; }
+#speedLevel { color: #c4b5fd; font-size: 17px; }
+
+/* ============ 工具栏 ============ */
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.tool-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tool-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.segmented {
+  display: flex;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.seg-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  padding: 8px 14px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
+}
+
+.seg-btn:hover { color: var(--text); }
+
+.seg-btn.active {
+  background: var(--green-dark);
+  color: #fff;
+  font-weight: 600;
+}
+
+/* 穿墙开关 */
+.switch {
+  position: relative;
+  appearance: none;
+  width: 46px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 0.15s, background 0.15s;
+}
+
+.switch[aria-checked="true"] {
+  background: var(--green-dark);
+  border-color: var(--green-dark);
+}
+
+.switch[aria-checked="true"]::after {
+  transform: translateX(20px);
+  background: #fff;
+}
+
+.switch:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+
+.controls {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.ghost-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 14px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s, transform 0.1s;
+}
+
+.ghost-btn:hover { border-color: var(--green); }
+.ghost-btn:active { transform: scale(0.96); }
+
+/* ============ 棋盘 ============ */
+.board-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+}
+
+#board {
+  width: 100%;
+  height: 100%;
+  display: block;
+  background: #0b1120;
+  border: 2px solid var(--border);
+  border-radius: 16px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45);
+}
+
+/* ============ 遮罩 ============ */
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 12, 26, 0.72);
+  backdrop-filter: blur(4px);
+  border-radius: 16px;
+  transition: opacity 0.2s;
+}
+
+.overlay.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.overlay-card {
+  text-align: center;
+  padding: 28px 36px;
+  background: rgba(22, 33, 59, 0.9);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  max-width: 85%;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+
+.overlay-emoji {
+  font-size: 44px;
+  margin-bottom: 8px;
+  animation: bounce 1.2s infinite;
+}
+
+@keyframes bounce {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+
+.overlay-card h2 {
+  font-size: 24px;
+  margin-bottom: 6px;
+}
+
+.overlay-card p {
+  color: var(--muted);
+  font-size: 14px;
+  margin-bottom: 18px;
+}
+
+.primary-btn {
+  appearance: none;
+  border: none;
+  background: linear-gradient(135deg, var(--green), var(--green-dark));
+  color: #06210f;
+  font-size: 17px;
+  font-weight: 700;
+  padding: 11px 34px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: transform 0.1s, box-shadow 0.15s;
+  box-shadow: 0 6px 20px rgba(74, 222, 128, 0.35);
+}
+
+.primary-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 26px rgba(74, 222, 128, 0.45);
+}
+
+.primary-btn:active { transform: scale(0.97); }
+
+.hint {
+  margin-top: 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ============ 页脚 ============ */
+.footer {
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* ============ 小屏 ============ */
+@media (max-width: 480px) {
+  .title { font-size: 20px; }
+  .stat { min-width: 60px; padding: 4px 10px; }
+  .stat-value { font-size: 16px; }
+  #speedLevel { font-size: 14px; }
+  .tool-label { font-size: 11px; }
+  .seg-btn { padding: 6px 8px; font-size: 12px; }
+  .ghost-btn { padding: 7px 12px; font-size: 13px; }
+  .overlay-card { padding: 20px 22px; }
+}

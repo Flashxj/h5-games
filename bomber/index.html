@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>炸弹人 Bomber</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="wrap">
+    <div id="hud">
+      <div class="hud-item">得分<b id="score">0</b></div>
+      <div class="hud-item">生命<b id="lives">❤❤❤</b></div>
+      <div class="hud-item">关卡<b id="level">1</b></div>
+      <div class="hud-item">时间<b id="time">200</b></div>
+      <div class="hud-item">炸弹<b id="bombs">1</b></div>
+      <div class="hud-item">火力<b id="range">1</b></div>
+      <div class="hud-item">遥控<b id="remote">—</b></div>
+    </div>
+
+    <div id="stage">
+      <canvas id="game"></canvas>
+      <div id="overlay">
+        <div class="panel" id="overlay-panel">
+          <h1 id="ov-title">💣 炸弹人</h1>
+          <p id="ov-text"></p>
+          <button id="ov-btn">开始游戏</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="tips">
+      <span>🚪 清敌后踩出口门过关</span>
+      <span>⏰ 限时 200 秒</span>
+      <span>💣 空格放炸弹 · K 遥控引爆</span>
+      <span>⚠️ 勿炸出口/道具</span>
+    </div>
+  </div>
+
+  <div id="touch">
+    <div id="dpad">
+      <button data-k="arrowup"    style="grid-column:2;grid-row:1" aria-label="上">▲</button>
+      <button data-k="arrowleft"  style="grid-column:1;grid-row:2" aria-label="左">◀</button>
+      <button data-k="arrowdown"  style="grid-column:2;grid-row:3" aria-label="下">▼</button>
+      <button data-k="arrowright" style="grid-column:3;grid-row:2" aria-label="右">▶</button>
+    </div>
+    <div id="tact">
+      <button id="t-detonate" aria-label="引爆">💥</button>
+      <button id="t-bomb" aria-label="炸弹">💣</button>
+    </div>
+  </div>
+
+  <script src="js/config.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/level.js"></script>
+  <script src="js/game.js"></script>
+</body>
+</html>

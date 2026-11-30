@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>小游戏合集</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
+    background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 40px 20px;
+  }
+  h1 {
+    color: #fff;
+    font-size: 2.4rem;
+    margin-bottom: 8px;
+    letter-spacing: 4px;
+  }
+  .subtitle {
+    color: #8899bb;
+    margin-bottom: 40px;
+    font-size: 1rem;
+  }
+  .games {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 24px;
+    justify-content: center;
+    max-width: 900px;
+  }
+  .card {
+    display: block;
+    width: 220px;
+    padding: 32px 24px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 16px;
+    text-decoration: none;
+    color: #fff;
+    text-align: center;
+    transition: all 0.25s ease;
+    backdrop-filter: blur(4px);
+  }
+  .card:hover {
+    transform: translateY(-8px);
+    border-color: rgba(255, 255, 255, 0.4);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+    background: rgba(255, 255, 255, 0.1);
+  }
+  .card .icon {
+    font-size: 3rem;
+    margin-bottom: 16px;
+  }
+  .card .name {
+    font-size: 1.3rem;
+    font-weight: bold;
+    margin-bottom: 8px;
+  }
+  .card .desc {
+    font-size: 0.85rem;
+    color: #99aacc;
+    line-height: 1.5;
+  }
+</style>
+</head>
+<body>
+  <h1>🎮 小游戏合集</h1>
+  <p class="subtitle">点击游戏开始</p>
+  <div class="games">
+    <a class="card" href="bomber/index.html">
+      <div class="icon">💣</div>
+      <div class="name">炸弹人</div>
+      <div class="desc">经典炸弹推箱子<br>炸穿全场</div>
+    </a>
+    <a class="card" href="snake/index.html">
+      <div class="icon">🐍</div>
+      <div class="name">贪吃蛇</div>
+      <div class="desc">越吃越长<br>别撞到自己</div>
+    </a>
+    <a class="card" href="wuziqi/index.html">
+      <div class="icon">⚫</div>
+      <div class="name">五子棋</div>
+      <div class="desc">双人对战<br>谁先连成五子</div>
+    </a>
+    <a class="card" href="tank/index.html">
+      <div class="icon">🛡️</div>
+      <div class="name">坦克大战</div>
+      <div class="desc">FC 经典复刻<br>单 / 双人保卫基地</div>
+    </a>
+  </div>
+</body>
+</html>
