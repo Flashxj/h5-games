@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>中国象棋 · 新手友好</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1 class="logo">中国象棋<span class="accent">楚河漢界</span></h1>
+
+    <div class="seg" id="mode-seg" role="tablist">
+      <button class="seg-btn active" data-mode="pvp">👥 双人对战</button>
+      <button class="seg-btn" data-mode="ai">🤖 人机对战</button>
+    </div>
+
+    <label class="level-box hidden" id="level-box">
+      电脑难度
+      <select id="level-select">
+        <option value="easy">入门（会犯错）</option>
+        <option value="normal" selected>进阶</option>
+        <option value="hard">挑战</option>
+      </select>
+    </label>
+
+    <button class="btn icon-btn" id="btn-sound" title="声音开关">🔊</button>
+  </header>
+
+  <main>
+    <!-- ================= 棋盘区 ================= -->
+    <section class="board-area">
+      <div class="status-bar">
+        <div class="player-panel">
+          <div class="who"><span class="side-dot red"></span><span id="red-label">紅方</span></div>
+          <div class="captured-chips" id="chips-red" title="红方吃到的子"></div>
+        </div>
+
+        <div class="turn-box">
+          <div id="turn-text">紅方回合</div>
+          <div id="check-badge" class="check-badge hidden">将军！</div>
+        </div>
+
+        <div class="player-panel right">
+          <div class="who"><span class="side-dot black"></span><span id="black-label">黑方</span></div>
+          <div class="captured-chips" id="chips-black" title="黑方吃到的子"></div>
+        </div>
+      </div>
+
+      <div class="board-wrap" id="board-wrap">
+        <canvas id="board-canvas"></canvas>
+        <div class="dots-layer" id="dots-layer"></div>
+        <div class="pieces-layer" id="pieces-layer"></div>
+
+        <div class="gameover-modal hidden" id="gameover-modal">
+          <div class="modal-card">
+            <div class="modal-emoji" id="result-emoji">🎉</div>
+            <h2 id="result-title">紅方获胜！</h2>
+            <p id="result-sub">黑方被将死</p>
+            <button class="btn primary" id="btn-again">再来一局</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="browse-banner hidden" id="browse-banner">
+        <span id="browse-text">正在回顾过去的局面…</span>
+        <button class="btn small" id="btn-back-live">回到当前</button>
+      </div>
+
+      <div class="controls">
+        <button class="btn" id="btn-undo" title="退回上一步（单人模式会退回你出手之前）">↩ 悔棋</button>
+        <button class="btn" id="btn-hint" title="电脑帮你挑一步好棋">💡 提示</button>
+        <button class="btn primary" id="btn-restart">🔄 重新開始</button>
+      </div>
+    </section>
+
+    <!-- ================= 侧边栏：教程 / 棋谱 ================= -->
+    <aside class="sidebar">
+      <nav class="tabs">
+        <button class="tab-btn active" data-tab="tutorial">📖 新手教程</button>
+        <button class="tab-btn" data-tab="moves">📜 对局记录</button>
+      </nav>
+
+      <!-- ---------- 教程 ---------- -->
+      <div class="tab-page" id="tab-tutorial">
+        <h3>🎯 游戏目标</h3>
+        <p class="tut-p">
+          中国象棋由两人对弈，<b>红方先走</b>，之后轮流各走一步。
+          对方的「將 / 帥」被你<b>将死</b>（被攻击且无法解救）你就赢了；
+          反过来，如果你无棋可走（哪怕没被将军，称为「困毙」）或老将被将死，你就输了。
+        </p>
+
+        <h3>🖱️ 怎么走棋</h3>
+        <ol class="num-list">
+          <li>轮到你时，<b>点击自己的棋子</b>，棋盘会标出它能去的位置。</li>
+          <li><span class="legend-dot move"></span> 绿点 = 可以走过去；<span class="legend-dot capture"></span> 红圈 = 可以吃掉那里的敌子。</li>
+          <li><b>点击目标位置</b>完成走子；点空白处或再点该棋子可取消选择。</li>
+          <li>🤖 人机对战：你执<b class="c-red">红</b>先行，电脑执黑应战；👥 双人对战：两人同屏轮流走。</li>
+          <li>下方按钮：<b>悔棋</b>（单人模式直接退到你上一步之前）、<b>提示</b>（电脑帮你选一步）、<b>重新開始</b>。</li>
+        </ol>
+
+        <h3>♟️ 认识七种棋子</h3>
+        <p class="tut-p">每种棋子走法都不同。下图红格演示走法（黑方棋子规则完全相同，只是方向相反）：</p>
+
+        <div class="piece-block">
+          <div class="diagram" data-diagram="R"></div>
+          <div class="pb-text">
+            <div class="pb-name">車（jū）—— 棋盘上的王牌</div>
+            沿直线（横或竖）行走，步数不限，不能越子。车是最值钱、最有威力的子，俗称「一车十子寒」。
+          </div>
+        </div>
+
+        <div class="piece-block">
+          <div class="diagram" data-diagram="N"></div>
+          <div class="pb-text">
+            <div class="pb-name">馬 —— 走「日」字</div>
+            先直一格再斜一格（或先斜再直），共 8 个落点。注意：紧邻马的那个直格若有棋子，会<b>「蹩马腿」</b>，跳不过去！
+          </div>
+        </div>
+
+        <div class="piece-block">
+          <div class="diagram" data-diagram="B"></div>
+          <div class="pb-text">
+            <div class="pb-name">相 / 象 —— 走「田」字</div>
+            沿对角线飞两格，<b>不能过河</b>，专职防守。若「田」字中心有子会<b>「塞象眼」</b>，飞不过去（图中灰点即象眼）。
+          </div>
+        </div>
+
+        <div class="piece-block">
+          <div class="diagram" data-diagram="A"></div>
+          <div class="pb-text">
+            <div class="pb-name">仕 / 士 —— 老将的贴身护卫</div>
+            只能在「九宫」（带斜线的 3×3 区域）里走斜线，每次一格。永远不离将（帅）左右。
+          </div>
+        </div>
+
+        <div class="piece-block">
+          <div class="diagram" data-diagram="K"></div>
+          <div class="pb-text">
+            <div class="pb-name">帥 / 將 —— 全军统帅</div>
+            只能在九宫里走直线，每次一格。⚠️ 重要规则：<b>将帅不能在同一条竖线上直接对面</b>（中间无子即「照面」），谁暴露谁吃亏！
+          </div>
+        </div>
+
+        <div class="piece-block">
+          <div class="diagram" data-diagram="C"></div>
+          <div class="pb-text">
+            <div class="pb-name">炮 —— 炮打隔子</div>
+            移动时和车一样；但<b>吃子必须隔着一个棋子</b>（当「炮架」）翻过去吃。开局架「当头炮」是最常见的进攻手段。
+          </div>
+        </div>
+
+        <div class="piece-block">
+          <div class="diagram" data-diagram="P"></div>
+          <div class="pb-text">
+            <div class="pb-name">兵 / 卒 —— 勇往直前</div>
+            只能向前走，一步一格，<b>永远不能后退</b>。过了河（图中蓝色地带）之后可以横着走，威力大增，「过河卒半个车」。
+          </div>
+        </div>
+
+        <h3>⚠️ 特殊规则</h3>
+        <ul class="dot-list">
+          <li><b>将帅不照面：</b>双方将（帅）不能在同一条竖线上直接相对（中间无子）。善用此规则可以走出「白脸将」杀招。</li>
+          <li><b>蹩马腿：</b>马走日字时，紧挨马的直格有子就跳不过去。</li>
+          <li><b>塞象眼：</b>象飞田字时，田字中心有子就飞不过去。</li>
+          <li><b>炮打隔子：</b>炮吃子需要、且只需要一个「垫背」的棋子。</li>
+          <li><b>必须应将：</b>被将军时必须马上解将——躲开、挡住、或吃掉攻将的棋子，不能送将。</li>
+          <li><b>困毙判负：</b>轮到你时任何棋子都无合法走法，即使没被将军也算输。</li>
+        </ul>
+
+        <h3>📜 新手口诀</h3>
+        <div class="verse">
+          车行直路莫回头，马跃日字防蹩腿，<br>
+          象飞田字不过河，士行斜线保九宫，<br>
+          炮打隔子兵勇进，将帅从不来照面。
+        </div>
+
+        <h3>💡 新手技巧</h3>
+        <ul class="dot-list">
+          <li><b>开局尽快出子：</b>先动车、马、炮，别把同一个子走来走去。</li>
+          <li><b>走子前看一眼：</b>对方下一步能吃我什么？我这步会不会被将军？</li>
+          <li><b>老帅少出门：</b>将（帅）离开九宫会很危险，躲在宫里最安全。</li>
+          <li><b>别白送子：</b>车马炮都很值钱，送吃之前想一想。</li>
+          <li><b>多用悔棋：</b>想清楚再落子，悔棋不扣分，学会为止！</li>
+        </ul>
+
+        <h3>📚 名词小词典</h3>
+        <ul class="dot-list">
+          <li><b>九宫：</b>棋盘两端带斜线的 3×3 区域，将（帅）、士（仕）只能在这里活动。</li>
+          <li><b>河界：</b>棋盘中间的「楚河漢界」，是兵（卒）、象（相）活动的分界线。</li>
+          <li><b>将军：</b>你的下一步棋正好攻击到对方的将（帅）。</li>
+          <li><b>将死：</b>被将军且无法解救，输棋。</li>
+          <li><b>困毙：</b>无子可动（没被将军也算输），判负。</li>
+        </ul>
+      </div>
+
+      <!-- ---------- 棋谱 ---------- -->
+      <div class="tab-page hidden" id="tab-moves">
+        <p class="tut-p">
+          这里用中文记谱记录每一步（如「炮二平五」）。<b>点击任意一步</b>可回顾当时的局面，
+          再点一下棋盘即可回到当前。
+        </p>
+        <ol id="move-list"></ol>
+        <p class="moves-empty" id="moves-empty">还没有走棋，快开始吧！</p>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="foot">
+    <a href="../index.html">← 返回小游戏合集</a>
+  </footer>
+
+  <script src="engine.js"></script>
+  <script src="ai.js"></script>
+  <script src="ui.js"></script>
+</body>
+</html>
