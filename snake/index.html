@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>贪吃蛇 · Snake</title>
   <link rel="stylesheet" href="style.css" />
 </head>
@@ -88,6 +88,9 @@
       <span>[ ] 调速</span>
     </footer>
   </div>
+
+  <!-- 轻提示（如"障碍设置将在下一局生效"） -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="game.js"></script>
 </body>

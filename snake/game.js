@@ -30,6 +30,31 @@
   // 障碍物档位：目标格子数
   const OBSTACLE_CELLS = { none: 0, few: 8, many: 18 };
 
+  // 单帧最多追赶的步数：长时间卡顿/切后台回来时避免蛇"快进"导致必死
+  const MAX_CATCHUP = 4;
+
+  // 结算后锁定重开输入的时长，防止死亡瞬间连按方向键误触重开
+  const RESTART_LOCK_MS = 500;
+
+  /* ---------- 安全存储 ---------- */
+  // 隐私模式、部分内嵌 WebView 下 localStorage 会抛异常，统一包一层容错
+  const storage = {
+    get(key) {
+      try {
+        return localStorage.getItem(key);
+      } catch {
+        return null;
+      }
+    },
+    set(key, value) {
+      try {
+        localStorage.setItem(key, value);
+      } catch {
+        /* 存储不可用时仅丢失持久化，不影响游玩 */
+      }
+    },
+  };
+
   /* ---------- DOM ---------- */
   const canvas = document.getElementById("board");
   const ctx = canvas.getContext("2d");
@@ -45,6 +70,7 @@
   const pauseBtn = document.getElementById("pauseBtn");
   const restartBtn = document.getElementById("restartBtn");
   const wrapToggle = document.getElementById("wrapToggle");
+  const toastEl = document.getElementById("toast");
   const speedBtns = Array.from(document.querySelectorAll("#speedGroup .seg-btn"));
   const obstacleBtns = Array.from(document.querySelectorAll("#obstacleGroup .seg-btn"));
 
@@ -66,25 +92,27 @@
   let obstacles = [];        // 静态障碍物格子
   let obstacleSet = new Set();
   let score = 0;
-  let best = Number(localStorage.getItem(BEST_KEY) || 0);
+  const savedBest = Number(storage.get(BEST_KEY));
+  let best = Number.isFinite(savedBest) && savedBest > 0 ? Math.floor(savedBest) : 0;
 
-  const savedSpeedRaw = localStorage.getItem(SPEED_KEY);
+  const savedSpeedRaw = storage.get(SPEED_KEY);
   const savedSpeed = savedSpeedRaw === null ? NaN : Number(savedSpeedRaw);
   let speedIndex = Number.isInteger(savedSpeed)
     ? Math.min(Math.max(savedSpeed, 0), SPEEDS.length - 1)
     : 1;
   let interval = SPEEDS[speedIndex].interval;
 
-  const savedMode = localStorage.getItem(OBSTACLE_KEY);
+  const savedMode = storage.get(OBSTACLE_KEY);
   let obstacleMode = savedMode && OBSTACLE_CELLS[savedMode] !== undefined ? savedMode : "few";
 
   // 穿墙默认开启，只有明确存过 "0" 才关闭
-  let wrapEnabled = localStorage.getItem(WRAP_KEY) !== "0";
+  let wrapEnabled = storage.get(WRAP_KEY) !== "0";
 
   let state = "ready";       // ready | running | paused | over | win
   let rafId = null;
   let lastTime = 0;
   let acc = 0;
+  let restartLockUntil = 0;  // 结算画面短暂锁定重开输入的时间戳
 
   bestEl.textContent = best;
 
@@ -125,7 +153,7 @@
     speedIndex = Math.min(Math.max(index, 0), SPEEDS.length - 1);
     interval = SPEEDS[speedIndex].interval;
     updateSpeedUI();
-    if (persist) localStorage.setItem(SPEED_KEY, String(speedIndex));
+    if (persist) storage.set(SPEED_KEY, String(speedIndex));
   }
 
   function updateObstacleUI() {
@@ -144,19 +172,21 @@
   function setWrap(on, persist = true) {
     wrapEnabled = Boolean(on);
     updateWrapUI();
-    if (persist) localStorage.setItem(WRAP_KEY, wrapEnabled ? "1" : "0");
+    if (persist) storage.set(WRAP_KEY, wrapEnabled ? "1" : "0");
   }
 
   function setObstacleMode(mode, persist = true) {
     if (OBSTACLE_CELLS[mode] === undefined) return;
     obstacleMode = mode;
     updateObstacleUI();
-    if (persist) localStorage.setItem(OBSTACLE_KEY, mode);
+    if (persist) storage.set(OBSTACLE_KEY, mode);
     // 还没开局时立即刷新预览；游戏中则等下一局生效，避免障碍突然出现在蛇身上
     if (state === "ready") {
       generateObstacles();
       spawnFood();
       draw(performance.now());
+    } else {
+      showToast("障碍设置将在下一局生效");
     }
   }
 
@@ -171,6 +201,15 @@
 
   function hideOverlay() {
     overlay.classList.add("hidden");
+  }
+
+  /* ---------- 轻提示 ---------- */
+  let toastTimer = null;
+  function showToast(text) {
+    toastEl.textContent = text;
+    toastEl.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1800);
   }
 
   /* ---------- 障碍物生成 ---------- */
@@ -224,10 +263,12 @@
     } while (!freeSpaceConnected() && ++attempt < 12);
   }
 
-  function freeSpaceConnected() {
-    const total = GRID * GRID - obstacleSet.size;
+  // 从蛇头出发泛洪（蛇身视为可穿越，因为尾巴会让出通路），
+  // 返回所有不被障碍挡住的可达格子集合；穿墙开启时跨边界相邻
+  function floodFillReachable() {
+    const reachable = new Set();
     const start = snake[0];
-    const seen = new Set([start.x + "," + start.y]);
+    reachable.add(start.x + "," + start.y);
     const stack = [start];
     const dirs = [
       [1, 0],
@@ -239,20 +280,25 @@
     while (stack.length) {
       const p = stack.pop();
       for (const [dx, dy] of dirs) {
-        const nx = p.x + dx;
-        const ny = p.y + dy;
-        const key = nx + "," + ny;
-        if (
-          nx < 0 || nx >= GRID || ny < 0 || ny >= GRID ||
-          obstacleSet.has(key) || seen.has(key)
-        ) {
+        let nx = p.x + dx;
+        let ny = p.y + dy;
+        if (wrapEnabled) {
+          nx = (nx + GRID) % GRID;
+          ny = (ny + GRID) % GRID;
+        } else if (nx < 0 || nx >= GRID || ny < 0 || ny >= GRID) {
           continue;
         }
-        seen.add(key);
+        const key = nx + "," + ny;
+        if (obstacleSet.has(key) || reachable.has(key)) continue;
+        reachable.add(key);
         stack.push({ x: nx, y: ny });
       }
     }
-    return seen.size === total;
+    return reachable;
+  }
+
+  function freeSpaceConnected() {
+    return floodFillReachable().size === GRID * GRID - obstacleSet.size;
   }
 
   /* ---------- 游戏流程 ---------- */
@@ -275,6 +321,22 @@
     const occupied = new Set(snake.map((p) => p.x + "," + p.y));
     for (const o of obstacles) occupied.add(o.x + "," + o.y);
     if (occupied.size >= GRID * GRID) return false; // 棋盘被占满
+
+    // 只在"蛇头可达"的空格里生成食物，避免落进被障碍封死的口袋
+    const reachable = floodFillReachable();
+    const candidates = [];
+    for (let y = 0; y < GRID; y++) {
+      for (let x = 0; x < GRID; x++) {
+        const key = x + "," + y;
+        if (!occupied.has(key) && reachable.has(key)) candidates.push({ x, y });
+      }
+    }
+    if (candidates.length > 0) {
+      food = candidates[rand(candidates.length)];
+      return true;
+    }
+
+    // 兜底：理论上不会走到这里（可达集至少包含蛇头所在的连通域）
     let p;
     do {
       p = { x: rand(GRID), y: rand(GRID) };
@@ -285,7 +347,8 @@
 
   function updateHud() {
     scoreEl.textContent = score;
-    bestEl.textContent = best;
+    // 实时展示最高分：本局超过纪录时立即刷新，不必等到结算
+    bestEl.textContent = Math.max(best, score);
     lengthEl.textContent = snake.length;
   }
 
@@ -304,6 +367,7 @@
   function togglePause() {
     if (state === "running") {
       state = "paused";
+      dirQueue = []; // 清空未消化的转向输入，避免恢复后"莫名转弯"
       pauseBtn.textContent = "▶ 继续";
       showOverlay("⏸️", "已暂停", "休息一下，随时继续", "继续游戏");
     } else if (state === "paused") {
@@ -320,10 +384,12 @@
     const win = result === "win";
     state = win ? "win" : "over";
     if (rafId) cancelAnimationFrame(rafId);
+    // 短暂锁定方向键/空格重开，避免死亡瞬间连按直接跳过结算画面
+    restartLockUntil = performance.now() + RESTART_LOCK_MS;
     const isNewBest = score > best;
     if (isNewBest) {
       best = score;
-      localStorage.setItem(BEST_KEY, String(best));
+      storage.set(BEST_KEY, String(best));
     }
     updateHud();
     if (win) {
@@ -402,9 +468,12 @@
     rafId = requestAnimationFrame(loop);
     acc += ts - lastTime;
     lastTime = ts;
-    // 限制单帧最大步数，防止切后台回来跳帧
+    // 钳制累计时间并限制单帧步数：切后台/系统休眠回来时
+    // 最多追赶 MAX_CATCHUP 步，避免蛇一瞬间"快进"几百格导致必死
+    const maxAcc = interval * MAX_CATCHUP;
+    if (acc > maxAcc) acc = maxAcc;
     let guard = 0;
-    while (acc >= interval && state === "running" && guard++ < 8) {
+    while (acc >= interval && state === "running" && guard++ < MAX_CATCHUP) {
       acc -= interval;
       step();
     }
@@ -567,12 +636,15 @@
     if (dirQueue.length < 3) dirQueue.push(d);
   }
 
+  // 结算画面刚出现的一小段时间内忽略重开输入，防止连按误触
+  const restartLocked = () => performance.now() < restartLockUntil;
+
   document.addEventListener("keydown", (e) => {
     const d = DIRS[e.key];
     if (d) {
       e.preventDefault();
       if (state === "ready" || state === "over" || state === "win") {
-        start(d);
+        if (!restartLocked()) start(d);
       } else if (state === "running") {
         enqueueDirection(d);
       }
@@ -586,7 +658,9 @@
     if (e.key === " ") {
       e.preventDefault();
       if (state === "running" || state === "paused") togglePause();
-      else if (state === "ready" || state === "over" || state === "win") start();
+      else if (state === "ready" || state === "over" || state === "win") {
+        if (!restartLocked()) start();
+      }
     } else if (e.key === "r" || e.key === "R") {
       if (state !== "ready") start();
     }
@@ -622,8 +696,9 @@
           ? DIRS.ArrowDown
           : DIRS.ArrowUp;
       touchStart = { x: t.clientX, y: t.clientY }; // 连续滑动可连续转向
-      if (state === "ready" || state === "over" || state === "win") start(d);
-      else if (state === "running") enqueueDirection(d);
+      if (state === "ready" || state === "over" || state === "win") {
+        if (!restartLocked()) start(d);
+      } else if (state === "running") enqueueDirection(d);
     },
     { passive: false }
   );
@@ -647,6 +722,14 @@
   });
 
   wrapToggle.addEventListener("click", () => setWrap(!wrapEnabled));
+
+  /* ---------- 切后台 / 失焦自动暂停 ---------- */
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && state === "running") togglePause();
+  });
+  window.addEventListener("blur", () => {
+    if (state === "running") togglePause();
+  });
 
   /* ---------- 初始化 ---------- */
   updateSpeedUI();

@@ -208,14 +208,19 @@ body {
 /* ============ 棋盘 ============ */
 .board-wrap {
   position: relative;
-  width: 100%;
+  /* 同时受宽度和视口高度约束：矮窗口 / 横屏手机下棋盘也不会超出屏幕 */
+  width: min(100%, calc(100vh - 260px));
+  width: min(100%, calc(100dvh - 260px));
   aspect-ratio: 1 / 1;
+  margin-inline: auto;
 }
 
 #board {
   width: 100%;
   height: 100%;
   display: block;
+  /* 棋盘上的手势完全交给游戏（滑动转向），避免页面滚动/双击缩放干扰 */
+  touch-action: none;
   background: #0b1120;
   border: 2px solid var(--border);
   border-radius: 16px;
@@ -230,6 +235,7 @@ body {
   align-items: center;
   justify-content: center;
   background: rgba(8, 12, 26, 0.72);
+  -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
   border-radius: 16px;
   transition: opacity 0.2s;
@@ -319,4 +325,63 @@ body {
   .seg-btn { padding: 6px 8px; font-size: 12px; }
   .ghost-btn { padding: 7px 12px; font-size: 13px; }
   .overlay-card { padding: 20px 22px; }
+}
+
+/* ============ 轻提示 ============ */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%) translateY(10px);
+  background: rgba(22, 33, 59, 0.95);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 13px;
+  padding: 8px 18px;
+  border-radius: 999px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s, transform 0.2s;
+  z-index: 20;
+}
+
+.toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+/* 按钮禁用双击缩放与点按延迟，移动端连按更跟手 */
+button {
+  touch-action: manipulation;
+}
+
+/* 触屏设备隐藏键盘快捷键提示（对手机用户无意义） */
+@media (hover: none) {
+  .footer { display: none; }
+}
+
+/* ============ 矮屏适配（横屏手机、矮窗口） ============ */
+@media (max-height: 600px) {
+  body { padding: 8px; }
+  .app { gap: 8px; }
+  .footer { display: none; }
+  .title { font-size: 18px; }
+  .stat { min-width: 54px; padding: 3px 8px; }
+  .stat-value { font-size: 14px; }
+  .stat-label { font-size: 10px; }
+  #speedLevel { font-size: 12px; }
+  .tool-label { font-size: 10px; }
+  .seg-btn { padding: 5px 9px; font-size: 12px; }
+  .ghost-btn { padding: 5px 10px; font-size: 12px; }
+  .switch { width: 40px; height: 22px; }
+  .switch::after { width: 16px; height: 16px; }
+  .switch[aria-checked="true"]::after { transform: translateX(18px); }
+  .board-wrap { width: min(100%, calc(100dvh - 170px)); }
+  .overlay-card { padding: 14px 20px; max-width: 94%; }
+  .overlay-emoji { font-size: 30px; margin-bottom: 4px; }
+  .overlay-card h2 { font-size: 18px; }
+  .overlay-card p { font-size: 12px; margin-bottom: 12px; }
+  .primary-btn { font-size: 14px; padding: 8px 26px; }
+  .hint { display: none; }
 }
