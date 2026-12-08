@@ -10,12 +10,23 @@
   <div id="wrap">
     <div id="hud">
       <div class="hud-item">得分<b id="score">0</b></div>
-      <div class="hud-item">生命<b id="lives">❤❤❤</b></div>
       <div class="hud-item">关卡<b id="level">1</b></div>
       <div class="hud-item">时间<b id="time">200</b></div>
-      <div class="hud-item">炸弹<b id="bombs">1</b></div>
-      <div class="hud-item">火力<b id="range">1</b></div>
-      <div class="hud-item">遥控<b id="remote">—</b></div>
+      <div class="hud-item">音效<b id="mute">开</b></div>
+      <div class="hud-player" id="hud-p1">
+        <span class="hud-tag">P1</span>
+        <div class="hud-item">生命<b id="p1-lives">❤❤❤</b></div>
+        <div class="hud-item">炸弹<b id="p1-bombs">1</b></div>
+        <div class="hud-item">火力<b id="p1-range">1</b></div>
+        <div class="hud-item">特技<b id="p1-remote">—</b></div>
+      </div>
+      <div class="hud-player" id="hud-p2" style="display:none">
+        <span class="hud-tag hud-tag-p2">P2</span>
+        <div class="hud-item">生命<b id="p2-lives">❤❤❤</b></div>
+        <div class="hud-item">炸弹<b id="p2-bombs">1</b></div>
+        <div class="hud-item">火力<b id="p2-range">1</b></div>
+        <div class="hud-item">特技<b id="p2-remote">—</b></div>
+      </div>
     </div>
 
     <div id="stage">
@@ -24,15 +35,19 @@
         <div class="panel" id="overlay-panel">
           <h1 id="ov-title">💣 炸弹人</h1>
           <p id="ov-text"></p>
-          <button id="ov-btn">开始游戏</button>
+          <div class="ov-actions">
+            <button id="ov-btn">单人游戏</button>
+            <button id="ov-btn-2" class="btn-alt">双人合作</button>
+          </div>
         </div>
       </div>
     </div>
 
     <div id="tips">
       <span>🚪 清敌后踩出口门过关</span>
-      <span>⏰ 限时 200 秒</span>
-      <span>💣 空格放炸弹 · K 遥控引爆</span>
+      <span>P1 空格/J · K　P2 F · G</span>
+      <span>🆕 W穿墙 P穿弹 V防火 C时钟 L生命</span>
+      <span>M 静音</span>
       <span>⚠️ 勿炸出口/道具</span>
     </div>
   </div>

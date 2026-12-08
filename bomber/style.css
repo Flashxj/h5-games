@@ -43,6 +43,21 @@ body {
   margin-left: 6px;
   white-space: nowrap;
 }
+.hud-player {
+  display: flex;
+  gap: 10px 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+.hud-tag {
+  font-size: 12px;
+  font-weight: 700;
+  color: #2f6bff;
+  letter-spacing: 1px;
+}
+.hud-tag-p2 { color: #ff8a3d; }
 
 /* ---------- 舞台 ---------- */
 #stage { position: relative; line-height: 0; }
@@ -93,7 +108,13 @@ canvas {
 .panel p { color: var(--muted); line-height: 2; margin-bottom: 22px; font-size: 14px; }
 .panel p b { color: var(--accent); font-size: 18px; }
 
-#ov-btn {
+.ov-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+#ov-btn, #ov-btn-2 {
   font: inherit;
   font-size: 16px;
   font-weight: 700;
@@ -101,13 +122,19 @@ canvas {
   background: linear-gradient(180deg, #ffd23f, #ff9d2e);
   border: none;
   border-radius: 10px;
-  padding: 12px 36px;
+  padding: 12px 28px;
   cursor: pointer;
   box-shadow: 0 6px 0 #a85f12, 0 10px 24px rgba(0, 0, 0, .4);
   transition: transform .05s, box-shadow .05s;
 }
-#ov-btn:hover { filter: brightness(1.05); }
+#ov-btn-2.btn-alt {
+  color: #e8ecf7;
+  background: linear-gradient(180deg, #4a6dff, #2f6bff);
+  box-shadow: 0 6px 0 #1a3a8f, 0 10px 24px rgba(0, 0, 0, .4);
+}
+#ov-btn:hover, #ov-btn-2:hover { filter: brightness(1.05); }
 #ov-btn:active { transform: translateY(4px); box-shadow: 0 2px 0 #a85f12; }
+#ov-btn-2:active { transform: translateY(4px); box-shadow: 0 2px 0 #1a3a8f; }
 
 /* ---------- 底部提示 ---------- */
 #tips { display: flex; gap: 20px; color: #7c89ab; font-size: 13px; flex-wrap: wrap; justify-content: center; }

@@ -24,6 +24,13 @@ const MAX_LIVES      = 6;
 const LEVEL_TIME     = 200;   // 关卡限时（秒）
 const MAX_ENEMIES    = 10;    // 同屏敌人上限（炸门/道具刷怪）
 const PONTAN_COUNT   = 8;     // 时间耗尽后的狂暴怪数量
+const CLOCK_TIME     = 8;     // 时钟冻结敌人秒数
+
+/* 砖下道具池（权重靠重复） */
+const POWERUP_POOL = [
+  'B', 'B', 'B', 'F', 'F', 'F', 'S', 'S',
+  'R', 'W', 'P', 'V', 'C', 'L',
+];
 
 /* 方向：0 右 1 下 2 左 3 上 */
 const DX = [1, 0, -1, 0];

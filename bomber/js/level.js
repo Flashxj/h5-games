@@ -3,7 +3,7 @@
 /* ================= 地图 / 关卡 ================= */
 const Level = (() => {
   let map;       // map[y][x]
-  let powerups;  // 藏在砖块里的道具 'B' | 'F' | 'S' | 'R' | null
+  let powerups;  // 藏在砖块里的道具：B/F/S/R/W/P/V/C/L | null
   let exitX = -1, exitY = -1;
   let exitRevealed = false;
 
@@ -52,9 +52,9 @@ const Level = (() => {
       if (bi >= 0) bricks.splice(bi, 1);
     }
 
-    // 每关 1~2 个道具（含偶发遥控）
-    const nItems = 1 + (Math.random() < 0.45 ? 1 : 0);
-    const kinds = ['B', 'F', 'S', 'B', 'F', 'R'];
+    // 每关 2~3 个道具
+    const nItems = 2 + (Math.random() < 0.4 ? 1 : 0);
+    const kinds = POWERUP_POOL;
     for (let i = 0; i < nItems && bricks.length; i++) {
       const k = Math.floor(Math.random() * bricks.length);
       const [x, y] = bricks.splice(k, 1)[0];
