@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="description" content="坦克大战 3D · Three.js 立体复刻：20 关、Boss、无尽、双人、头顶血条">
+<meta name="theme-color" content="#1a1610">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='18' fill='%230a0c10'/%3E%3Crect x='18' y='30' width='64' height='46' rx='6' fill='%23e8c93f'/%3E%3Crect x='10' y='26' width='8' height='54' rx='3' fill='%23a8892a'/%3E%3Crect x='82' y='26' width='8' height='54' rx='3' fill='%23a8892a'/%3E%3Crect x='44' y='8' width='12' height='30' rx='3' fill='%23f5f5f5'/%3E%3C/svg%3E">
+<title>坦克大战 3D · TANK BATTLE</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;800&family=Noto+Sans+SC:wght@500;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page-bg" aria-hidden="true"></div>
+<header class="topbar">
+  <h1 class="logo">坦克大战 3D<span>BATTLE CITY · STEREO</span></h1>
+  <div class="top-stats">
+    <div class="stat"><span class="stat-label">关卡</span><span class="stat-value" id="hud-stage">-</span></div>
+    <div class="stat"><span class="stat-label">历史最远</span><span class="stat-value" id="hud-best">-</span></div>
+    <div class="stat"><span class="stat-label">难度</span><span class="stat-value" id="hud-diff">标准</span></div>
+  </div>
+</header>
+
+<main>
+  <div class="game-layout">
+    <div class="board-wrap" id="board-wrap">
+      <canvas id="board" class="webgl-board"></canvas>
+
+      <div id="boss-warn" class="boss-warn hidden"><span id="boss-warn-text">⚠ 重型坦克逼近 ⚠</span></div>
+      <div id="gp-toast" class="gp-toast"></div>
+
+      <div id="ov-menu" class="overlay">
+        <div class="overlay-card menu-card">
+          <div class="menu-brand">
+            <div class="menu-title">坦克大战 3D</div>
+            <div class="menu-sub">立体战场 · 保卫基地</div>
+          </div>
+          <div class="menu-actions">
+            <button class="menu-btn selected" data-mode="0">单人闯关</button>
+            <button class="menu-btn" data-mode="1">双人合作 · 选关</button>
+            <button class="menu-btn" data-mode="2">单人 · 选关</button>
+          </div>
+          <div class="menu-meta">
+            <div class="diff-row" id="diff-row">
+              <span class="diff-label">难度</span>
+              <button class="diff-opt" data-diff="easy">简单</button>
+              <button class="diff-opt active" data-diff="normal">标准</button>
+              <button class="diff-opt" data-diff="hard">困难</button>
+            </div>
+            <div class="menu-best">最远抵达 <b id="menu-best">第 1 关</b></div>
+          </div>
+          <div class="menu-help">
+            <div><b>P1</b> WASD · 空格　　<b>P2</b> 方向键 · 回车</div>
+            <div>手柄摇杆移动 · A 开火 · Start 暂停</div>
+          </div>
+        </div>
+      </div>
+
+      <div id="ov-stages" class="overlay hidden">
+        <div class="overlay-card stages-card">
+          <h2 id="stages-title">选择关卡</h2>
+          <div class="stage-sub" id="stage-best"></div>
+          <div id="stage-grid" class="stage-grid"></div>
+          <div class="stage-hint">↑ ↓ ← → 选择 · 回车 / A 确认 · Esc / B 返回</div>
+        </div>
+      </div>
+
+      <div id="ov-intro" class="overlay thin hidden">
+        <div class="stage-banner">
+          <div class="banner-stage">第 <span id="intro-num">1</span> 关</div>
+          <div class="banner-name" id="intro-name">经典演武场</div>
+          <div class="banner-sub" id="intro-sub">CLASSIC YARD</div>
+        </div>
+      </div>
+
+      <div id="ov-pause" class="overlay hidden">
+        <div class="overlay-card">
+          <h2>已暂停</h2>
+          <button id="btn-resume" class="btn primary big">继续游戏</button>
+          <button id="btn-restart" class="btn">重新本关</button>
+          <button id="btn-quit" class="btn">返回菜单</button>
+        </div>
+      </div>
+
+      <div id="ov-clear" class="overlay hidden">
+        <div class="overlay-card clear-card" id="clear-card">
+          <h2 class="clear-h2">过关</h2>
+          <div class="clear-sub" id="clear-sub"></div>
+          <div id="clear-stats" class="clear-stats"></div>
+          <div id="clear-special" class="clear-special hidden"></div>
+          <button id="btn-next" class="btn primary big hidden">下一关 →</button>
+        </div>
+      </div>
+
+      <div id="ov-over" class="overlay hidden">
+        <div class="overlay-card">
+          <div class="over-title" id="over-title">GAME OVER</div>
+          <div class="over-reason" id="over-reason"></div>
+          <div id="over-stats" class="clear-stats"></div>
+          <div id="over-rank" class="over-rank"></div>
+          <button id="btn-retry" class="btn primary big">重试本关</button>
+          <button id="btn-back" class="btn">返回菜单</button>
+        </div>
+      </div>
+
+      <div id="touch-ui" class="touch-ui hidden">
+        <div id="tc-pad" class="tc-pad"><div id="tc-stick" class="tc-stick"></div></div>
+        <button id="tc-fire" class="tc-fire">FIRE</button>
+        <button id="tc-pause" class="tc-pause">II</button>
+      </div>
+    </div>
+
+    <aside class="sidebar">
+      <div class="panel panel-radar">
+        <div class="panel-title">敌情 <span id="enemy-count">20</span></div>
+        <div class="bar"><div class="bar-fill" id="enemy-bar"></div></div>
+        <div id="enemy-icons" class="enemy-icons"></div>
+      </div>
+
+      <div class="panel boss-panel hidden" id="boss-panel">
+        <div class="panel-title danger"><i>⚠</i> <span id="boss-name">BOSS</span></div>
+        <div class="bar boss-bar"><div class="bar-fill hp" id="boss-hp"></div></div>
+        <div class="boss-hp-text" id="boss-hp-text"></div>
+      </div>
+
+      <div class="panel panel-pilot p1" id="panel-p1">
+        <div class="panel-head"><i class="tank-chip p1"></i>玩家一</div>
+        <div class="row"><span>得分</span><b id="p1-score">0</b></div>
+        <div class="row"><span>生命</span><b id="p1-lives">5</b></div>
+        <div class="row"><span>装甲</span><b id="p1-hp">3/3</b></div>
+        <div class="bar mini-hp"><div class="bar-fill hp p1" id="p1-hp-bar"></div></div>
+        <div class="row"><span>火力</span><b id="p1-weapon">标准</b></div>
+        <div class="pips" id="p1-pips"><i></i><i></i><i></i><i></i></div>
+      </div>
+
+      <div class="panel panel-pilot p2" id="panel-p2">
+        <div class="panel-head"><i class="tank-chip p2"></i>玩家二</div>
+        <div class="row"><span>得分</span><b id="p2-score">-</b></div>
+        <div class="row"><span>生命</span><b id="p2-lives">-</b></div>
+        <div class="row"><span>装甲</span><b id="p2-hp">-</b></div>
+        <div class="bar mini-hp"><div class="bar-fill hp p2" id="p2-hp-bar"></div></div>
+        <div class="row"><span>火力</span><b id="p2-weapon">-</b></div>
+        <div class="pips" id="p2-pips"><i></i><i></i><i></i><i></i></div>
+      </div>
+
+      <div class="combo-chip" id="combo-chip">COMBO x2</div>
+
+      <div class="panel panel-sys">
+        <div class="ctl"><span>P1</span><em>WASD + 空格</em></div>
+        <div class="ctl"><span>P2</span><em>方向键 + 回车</em></div>
+        <div class="ctl"><span>系统</span><em>P 暂停 · M 静音</em></div>
+        <div class="ctl hidden" id="gp-ctl"><span>手柄</span><em id="gp-ctl-text">已连接</em></div>
+        <div class="ctl vol-ctl"><span>音量</span><input type="range" id="vol-slider" min="0" max="100" step="1" value="80"></div>
+      </div>
+
+      <div class="actions">
+        <button id="btn-pause" class="btn">暂停</button>
+        <button id="btn-home" class="btn">菜单</button>
+        <button id="btn-mute" class="btn" title="音效开关">音效</button>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="footer">
+    <span>保卫基地老鹰</span>
+    <span>★火力 · 护盾 · 清场 · 冻结 · 钢墙 · 加命</span>
+  </footer>
+</main>
+
+<script src="lib/three.min.js"></script>
+<script src="js/config.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/entities.js"></script>
+<script src="js/gamepad.js"></script>
+<script src="js/game.js"></script>
+<script src="js/tanks3d.js"></script>
+<script src="js/effects3d.js"></script>
+<script src="js/hud3d.js"></script>
+<script src="js/scene.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
