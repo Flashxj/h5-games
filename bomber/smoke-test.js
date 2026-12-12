@@ -54,7 +54,7 @@ const sandbox = {
 sandbox.window = sandbox;
 vm.createContext(sandbox);
 
-for (const f of ['config.js', 'audio.js', 'level.js', 'game.js']) {
+for (const f of ['config.js', 'sprites.js', 'audio.js', 'level.js', 'game.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'js', f), 'utf8'), sandbox, { filename: f });
 }
 

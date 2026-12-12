@@ -59,13 +59,26 @@ const Sfx = (() => {
     getMuted() { return muted; },
     setMuted(m) { muted = !!m; },
     bomb()   { tone(120, 0.25, 'triangle', 0.25, 55); },
-    boom()   { noise(0.45, 0.5); tone(70, 0.4, 'sine', 0.5, 28); },
+    boom()   { noise(0.45, 0.5); tone(70, 0.4, 'sine', 0.5, 28); tone(46, 0.5, 'sine', 0.35, 22); },
     pickup() { tone(660, 0.08, 'square', 0.14); tone(880, 0.09, 'square', 0.14, null, 0.08); tone(1320, 0.14, 'square', 0.14, null, 0.16); },
     die()    { tone(420, 0.55, 'sawtooth', 0.2, 55); },
     kill()   { tone(280, 0.16, 'square', 0.18, 950); },
     clear()  { [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.18, 'square', 0.14, null, i * 0.12)); },
     start()  { [392, 523, 659].forEach((f, i) => tone(f, 0.12, 'square', 0.12, null, i * 0.08)); },
     alert()  { tone(880, 0.1, 'square', 0.16); tone(440, 0.18, 'square', 0.18, null, 0.1); tone(880, 0.1, 'square', 0.16, null, 0.28); },
+    step()   { tone(320, 0.03, 'sine', 0.045); },
+    place()  { tone(150, 0.12, 'triangle', 0.14, 90); },
+    kick()   { noise(0.09, 0.22); },
+    reveal() { tone(523, 0.09, 'square', 0.12, 784); tone(784, 0.12, 'square', 0.12, 1046, null, 0.09); },
+    /* 同类音效去抖动：短时间重复触发时跳过 */
+    _lastAt: {},
+    throttled(name, gap) {
+      const c = ensure();
+      const now = c ? c.currentTime : 0;
+      if (now - (this._lastAt[name] || 0) < (gap || 0.07)) return;
+      this._lastAt[name] = now;
+      this[name]();
+    },
     /** 供 Bgm 复用同一 AudioContext */
     _ctx: ensure,
     _tone: tone,

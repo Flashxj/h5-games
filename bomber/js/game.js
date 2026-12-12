@@ -15,8 +15,6 @@ const PLAYER_SPAWN = [
   [1, 1],
   [COLS - 2, 1],
 ];
-const PLAYER_HAT = ['#2f6bff', '#ff8a3d'];
-const PLAYER_HAT_REMOTE = ['#1ec98a', '#ffd23f'];
 
 function setupCanvas() {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -414,7 +412,7 @@ function placeBomb(p) {
     remote: p.remote,
     ownerId: p.id,
   });
-  Sfx.bomb();
+  Sfx.place();
   return true;
 }
 
@@ -427,7 +425,7 @@ function detonateRemote(p) {
       any = true;
     }
   }
-  if (any) Sfx.bomb();
+  if (any) Sfx.place();
   return any;
 }
 
@@ -480,7 +478,10 @@ function addFlame(tx, ty) {
 
 function breakBrick(tx, ty, byBomb) {
   if (Level.cell(tx, ty) !== CELL.BRICK) return;
+  const wasHiddenExit = Level.isExit(tx, ty) && !Level.exit().revealed;
   Level.removeBrick(tx, ty);
+  Sfx.kick();
+  if (wasHiddenExit) Sfx.reveal();
   if (byBomb) game.score += 10;
   const p = Level.pickupAt(tx, ty);
   if (p) droppedPowerups.push({ tx, ty, type: p });
@@ -502,8 +503,7 @@ function onHazardBombed(tx, ty) {
 function explode(b) {
   Sfx.boom();
   game.shake = Math.min(1, game.shake + 0.6);
-  addFlame(b.tx, b.ty);
-  onHazardBombed(b.tx, b.ty);
+  addFlame(b.tx, b.ty);  onHazardBombed(b.tx, b.ty);
   const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   for (const [dx, dy] of dirs) {
     for (let s = 1; s <= b.range; s++) {
@@ -750,8 +750,17 @@ function triggerFrenzy() {
 function update(dt) {
   for (const p of players) {
     if (p.alive) {
+      const wasMoving = p.moving;
+      const wasX = p.x, wasY = p.y;
       movePlayer(p, dt);
       if (p.invuln > 0) p.invuln -= dt;
+      /* 脚步声：移动状态变化或每 0.28s 一步 */
+      p._stepT = (p._stepT || 0) + dt;
+      if (p.moving && Math.hypot(p.x - wasX, p.y - wasY) > 0.5 && p._stepT > 0.28) {
+        p._stepT = 0;
+        Sfx.step();
+      }
+      if (!wasMoving && p.moving) p._stepT = 0.22;
     }
   }
   updatePlayerDeaths(dt);
@@ -903,6 +912,13 @@ function drawPowerups() {
     const px = d.tx * TILE, py = d.ty * TILE;
     ctx.save();
     ctx.globalAlpha = Math.max(0.35, a);
+    const img = Sprites.get('pw-' + d.type);
+    if (img) {
+      ctx.drawImage(img, px, py, TILE, TILE);
+      ctx.restore();
+      continue;
+    }
+    /* 无 Image 支持时的 Canvas 回退 */
     ctx.fillStyle = 'rgba(255,255,255,0.85)';
     roundRect(px + 6, py + 6, TILE - 12, TILE - 12, 8);
     ctx.fill();
@@ -984,6 +1000,29 @@ function drawBombs() {
     const cx = b.tx * TILE + TILE / 2, cy = b.ty * TILE + TILE / 2;
     const urgent = !b.remote && b.fuse < 0.7;
     const pulse = urgent ? 1 + 0.12 * Math.sin(game.time * 30) : 1;
+    const img = Sprites.get(b.remote ? 'bomb-r' : 'bomb');
+    if (img) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(pulse, pulse);
+      if (b.remote) {
+        const blink = 0.4 + 0.6 * Math.abs(Math.sin(game.time * 8));
+        ctx.globalAlpha = blink;
+        ctx.fillStyle = '#ffe873';
+        ctx.beginPath(); ctx.arc(7, -17, 3, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
+      } else {
+        const sp = 0.6 + 0.4 * Math.abs(Math.sin(game.time * 20));
+        ctx.fillStyle = '#ffb02e';
+        ctx.beginPath(); ctx.arc(9, -17, 3.6 * sp, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#ffe873';
+        ctx.beginPath(); ctx.arc(9, -17, 1.8 * sp, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.drawImage(img, -TILE / 2, -TILE / 2, TILE, TILE);
+      ctx.restore();
+      continue;
+    }
+    /* 无 Image 支持时的 Canvas 回退 */
     ctx.save();
     ctx.translate(cx, cy);
     ctx.scale(pulse, pulse);
@@ -1034,45 +1073,69 @@ function drawFlames() {
 }
 
 function drawPlayerBody(p, alpha) {
-  const bob = p.moving ? Math.sin(game.time * 16) * 1.5 : 0;
-  const step = p.moving ? Math.sin(game.time * 16) * 3 : 0;
-  const hat = p.remote ? (PLAYER_HAT_REMOTE[p.id] || PLAYER_HAT_REMOTE[0])
-    : (PLAYER_HAT[p.id] || PLAYER_HAT[0]);
+  const frame = p.moving ? (Math.floor(game.time * 9) % 2) : 0;
+  const hat = p.remote ? 'r' : '';
+  const name = `player-${p.id}${hat}-${p.dir}-${frame}`;
+  const img = Sprites.get(name);
   ctx.save();
   ctx.globalAlpha = alpha * (p.wallPass ? 0.75 : 1);
-  ctx.translate(p.x + TILE / 2, p.y + TILE / 2 + bob * 0.4);
 
+  if (img) {
+    ctx.drawImage(img, p.x, p.y, TILE, TILE);
+  } else {
+    /* 无 Image 支持时的 Canvas 回退 */
+    const step = p.moving ? Math.sin(game.time * 16) * 3 : 0;
+    const bob = p.moving ? Math.sin(game.time * 16) * 1.5 : 0;
+    const hatColor = p.remote ? (PLAYER_HAT_REMOTE[p.id] || PLAYER_HAT_REMOTE[0])
+      : (PLAYER_HAT[p.id] || PLAYER_HAT[0]);
+    ctx.translate(p.x + TILE / 2, p.y + TILE / 2 + bob * 0.4);
+    if (p.flamePass) {
+      ctx.strokeStyle = 'rgba(255,120,80,0.55)';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(0, 2, 16, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.beginPath(); ctx.ellipse(0, 15, 11, 4, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#3a3f52';
+    ctx.beginPath(); ctx.ellipse(-5, 13 + step * 0.5, 4, 3, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(5, 13 - step * 0.5, 4, 3, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#f7f8fc';
+    ctx.beginPath(); ctx.arc(0, 3, 12, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = hatColor;
+    ctx.beginPath(); ctx.arc(0, 1, 12.5, Math.PI, Math.PI * 2); ctx.fill();
+    ctx.fillRect(-12.5, -1.5, 25, 3.5);
+    if (p.dir === 3) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(-5, -8); ctx.lineTo(5, -1); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(5, -8); ctx.lineTo(-5, -1); ctx.stroke();
+    } else {
+      const offX = p.dir === 0 ? 2 : p.dir === 2 ? -2 : 0;
+      const offY = p.dir === 1 ? 2.5 : 0;
+      ctx.fillStyle = '#20242e';
+      ctx.beginPath(); ctx.arc(-4 + offX, 6 + offY, 2.4, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(4 + offX, 6 + offY, 2.4, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(-3.3 + offX, 5.2 + offY, 0.9, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(4.7 + offX, 5.2 + offY, 0.9, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
+  /* 精灵叠加层：防火光环 / 无敌帽徽 */
   if (p.flamePass) {
     ctx.strokeStyle = 'rgba(255,120,80,0.55)';
     ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(0, 2, 16, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(p.x + TILE / 2, p.y + TILE / 2 + 2, 16, 0, Math.PI * 2);
+    ctx.stroke();
   }
-
-  ctx.fillStyle = 'rgba(0,0,0,0.25)';
-  ctx.beginPath(); ctx.ellipse(0, 15, 11, 4, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#3a3f52';
-  ctx.beginPath(); ctx.ellipse(-5, 13 + step * 0.5, 4, 3, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(5, 13 - step * 0.5, 4, 3, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#f7f8fc';
-  ctx.beginPath(); ctx.arc(0, 3, 12, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = hat;
-  ctx.beginPath(); ctx.arc(0, 1, 12.5, Math.PI, Math.PI * 2); ctx.fill();
-  ctx.fillRect(-12.5, -1.5, 25, 3.5);
-
-  if (p.dir === 3) {
-    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(-5, -8); ctx.lineTo(5, -1); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(5, -8); ctx.lineTo(-5, -1); ctx.stroke();
-  } else {
-    const offX = p.dir === 0 ? 2 : p.dir === 2 ? -2 : 0;
-    const offY = p.dir === 1 ? 2.5 : 0;
-    ctx.fillStyle = '#20242e';
-    ctx.beginPath(); ctx.arc(-4 + offX, 6 + offY, 2.4, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(4 + offX, 6 + offY, 2.4, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#fff';
-    ctx.beginPath(); ctx.arc(-3.3 + offX, 5.2 + offY, 0.9, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(4.7 + offX, 5.2 + offY, 0.9, 0, Math.PI * 2); ctx.fill();
+  if (p.invuln > 0) {
+    ctx.fillStyle = '#7ee0ff';
+    ctx.beginPath();
+    ctx.arc(p.x + TILE / 2, p.y + 4, 1.8, 0, Math.PI * 2);
+    ctx.fill();
   }
   ctx.restore();
 }
@@ -1105,13 +1168,33 @@ function drawEnemies() {
       scale = 1 - (e.dieT / 0.4) * 0.6;
       alpha = 1 - e.dieT / 0.4;
     }
+    const frame = (Math.floor(e.t * 7) % 2);
     const def = ENEMY[e.kind] || ENEMY.ballom;
     const cx = e.x + TILE / 2, cy = e.y + TILE / 2;
+    const img = Sprites.get(`enemy-${e.kind}-${frame}`);
     ctx.save();
     ctx.translate(cx, cy);
     ctx.scale(scale, scale);
-    ctx.globalAlpha = alpha;
+    ctx.globalAlpha = alpha * (e.through ? 0.88 : 1);
 
+    if (img) {
+      /* 精灵主体 */
+      ctx.drawImage(img, -TILE / 2, -TILE / 2, TILE, TILE);
+      /* 瞳孔动态追踪玩家（ballom/onil/minvo） */
+      const ey = Sprites.eyes(e.kind, frame);
+      if (ey && alivePlayers().length) {
+        const target = nearestAlivePlayer(e);
+        const dx = target ? Math.sign(Math.floor((target.x + TILE / 2) / TILE) - e.tx) * 1.4 : 0;
+        const dy = target ? Math.sign(Math.floor((target.y + TILE / 2) / TILE) - e.ty) * 0.9 : 0;
+        ctx.fillStyle = '#20242e';
+        ctx.beginPath(); ctx.arc(ey.lx + dx, ey.dy + dy, ey.r, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(ey.rx + dx, ey.dy + dy, ey.r, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+      continue;
+    }
+
+    /* 无 Image 支持时的 Canvas 回退 */
     const body = def.color;
     const wob = Math.sin(e.t * 12) * 2;
     ctx.fillStyle = 'rgba(0,0,0,0.25)';

@@ -36,6 +36,12 @@ const POWERUP_POOL = [
 const DX = [1, 0, -1, 0];
 const DY = [0, 1, 0, -1];
 
+/* 玩家配色（普通 / 遥控形态）：sprites.js 在 game.js 之前加载，常量须放这里 */
+const PLAYER_HAT = ['#2f6bff', '#ff8a3d'];
+const PLAYER_HAT_DARK = ['#1a3a8f', '#a85315'];
+const PLAYER_HAT_REMOTE = ['#1ec98a', '#ffd23f'];
+const PLAYER_HAT_REMOTE_DARK = ['#0e7a55', '#a8812a'];
+
 /* 敌人种类（参考 FC） */
 const ENEMY = {
   ballom: { speed: 55,  score: 100, chase: 0,    through: false, color: '#e84545', foot: '#8f2222' },
