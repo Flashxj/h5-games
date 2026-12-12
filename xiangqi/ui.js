@@ -9,7 +9,7 @@
   const {
     RED, BLACK, NAMES, idx, rowOf, colOf, sideOf, other,
     initialBoard, legalMoves, makeMove, isInCheck,
-    moveToChinese, inBoard, findKing,
+    moveToChinese, inBoard, findKing, positionKey, countKey,
   } = XQ;
 
   /* ---------- 几何常量（与 engine 的 10x9 棋盘对应） ---------- */
@@ -38,8 +38,11 @@
   let gameOver = null;       // { winner, reason }
   let browsing = null;       // null 或 history 下标（复盘模式）
   let aiThinking = false;
+  let aiJobId = 0;           // 递增，用于丢弃过期的 Worker 回包
   let muted = false;
   let hintTimer = null;
+  let posHistory = [];       // 每步之后的局面指纹（含开局）
+  let aiWorker = null;
 
   /* ============================================================
    * 棋盘绘制（Canvas）
@@ -233,7 +236,9 @@
       return;
     }
     if (gameOver) {
-      turnText.textContent = (gameOver.winner === RED ? '紅方' : '黑方') + '获胜';
+      turnText.textContent = gameOver.winner
+        ? ((gameOver.winner === RED ? '紅方' : '黑方') + '获胜')
+        : '和棋';
       checkBadge.classList.add('hidden');
       return;
     }
@@ -360,6 +365,8 @@
     if (cap) sndCapture(); else sndMove();
 
     turn = other(turn);
+    const key = positionKey(board, turn);
+    posHistory.push(key);
     const chk = isInCheck(board, turn);
     const over = legalMoves(board, turn).length === 0;
 
@@ -368,6 +375,10 @@
 
     if (over) {
       endGame(other(turn), chk ? '将死' : '困毙');
+    } else if (countKey(posHistory, key) >= 3) {
+      // 同一局面（含走棋方）出现 3 次：长将判负，否则和棋
+      if (chk) endGame(turn, '长将');
+      else endGame(null, '重复局面');
     } else {
       if (chk) sndCheck();
       if (mode === 'ai' && turn === BLACK) scheduleAI();
@@ -376,13 +387,31 @@
 
   function endGame(winner, reason) {
     gameOver = { winner, reason };
+    cancelAI();
+
+    if (!winner) {
+      $('#result-emoji').textContent = '🤝';
+      $('#result-title').textContent = '和棋';
+      $('#result-sub').textContent = reason === '重复局面'
+        ? '同一局面重复三次，判和'
+        : '双方议和';
+      sndMove();
+      $('#gameover-modal').classList.remove('hidden');
+      renderMarks();
+      updateStatus();
+      return;
+    }
+
     const sideName = winner === RED ? '紅方' : '黑方';
     const loserName = winner === RED ? '黑方' : '紅方';
     $('#result-emoji').textContent = '🏆';
     $('#result-title').textContent = sideName + '获胜！';
-    let sub = reason === '将死'
-      ? loserName + '的老将被将死'
-      : loserName + '无子可动（困毙）';
+    let sub;
+    if (reason === '将死') sub = loserName + '的老将被将死';
+    else if (reason === '困毙') sub = loserName + '无子可动（困毙）';
+    else if (reason === '长将') sub = loserName + '长将不变，判负';
+    else sub = loserName + '认输';
+
     if (mode === 'ai') {
       if (winner === RED) {
         sub += '，恭喜你赢了电脑！';
@@ -402,19 +431,68 @@
     updateStatus();
   }
 
+  function ensureAIWorker() {
+    if (aiWorker) return aiWorker;
+    if (typeof Worker === 'undefined') return null;
+    try {
+      aiWorker = new Worker('ai-worker.js');
+      return aiWorker;
+    } catch (err) {
+      console.warn('AI Worker 不可用，回退到主线程:', err);
+      aiWorker = null;
+      return null;
+    }
+  }
+
+  function cancelAI() {
+    aiJobId++;
+    aiThinking = false;
+  }
+
+  function finishAIMove(jobId, m) {
+    if (jobId !== aiJobId) return; // 已悔棋 / 重开，丢弃过期结果
+    aiThinking = false;
+    if (m && !gameOver && turn === BLACK && browsing === null) applyMove(m);
+    else updateStatus();
+  }
+
   function scheduleAI() {
+    const jobId = ++aiJobId;
     aiThinking = true;
     updateStatus();
+
+    const worker = ensureAIWorker();
+    if (worker) {
+      const onMsg = (e) => {
+        if (!e.data || e.data.id !== jobId) return;
+        worker.removeEventListener('message', onMsg);
+        if (!e.data.ok) {
+          console.error('AI Worker 出错:', e.data.error);
+          finishAIMove(jobId, null);
+          return;
+        }
+        finishAIMove(jobId, e.data.move);
+      };
+      worker.addEventListener('message', onMsg);
+      worker.postMessage({
+        id: jobId,
+        board: board.slice(),
+        side: BLACK,
+        level: level,
+      });
+      return;
+    }
+
+    // 回退：主线程计算（加一点延迟让「思考中」状态能画出来）
     setTimeout(() => {
+      if (jobId !== aiJobId) return;
       let m = null;
       try {
         m = XQAI.findBestMove(board, BLACK, level);
       } catch (err) {
         console.error('AI 出错:', err);
       }
-      aiThinking = false;
-      if (m && !gameOver && turn === BLACK && browsing === null) applyMove(m);
-      else updateStatus();
+      finishAIMove(jobId, m);
     }, 320);
   }
 
@@ -431,21 +509,20 @@
 
   function undo() {
     if (aiThinking || history.length === 0) return;
+    cancelAI(); // 作废进行中的「提示」Worker 回包
     exitBrowse();
     restore(history.pop());
     // 人机模式：一直退到玩家（红方）走棋之前
     if (mode === 'ai' && turn !== RED && history.length > 0) restore(history.pop());
     snapshots.length = history.length + 1;
+    posHistory.length = history.length + 1;
     gameOver = null;
     selected = null;
     $('#gameover-modal').classList.add('hidden');
     renderAll();
   }
 
-  function hint() {
-    if (gameOver || aiThinking || browsing !== null) return;
-    if (mode === 'ai' && turn !== RED) return;
-    const m = XQAI.findBestMove(board, turn, 'normal');
+  function showHintMarks(m) {
     if (!m) return;
     clearTimeout(hintTimer);
     dotsLayer.querySelectorAll('.hint-mark').forEach((e) => e.remove());
@@ -460,17 +537,43 @@
     }, 2600);
   }
 
+  function hint() {
+    if (gameOver || aiThinking || browsing !== null) return;
+    if (mode === 'ai' && turn !== RED) return;
+    const side = turn;
+    const worker = ensureAIWorker();
+    if (worker) {
+      const jobId = ++aiJobId;
+      const onMsg = (e) => {
+        if (!e.data || e.data.id !== jobId) return;
+        worker.removeEventListener('message', onMsg);
+        if (jobId !== aiJobId) return;
+        if (e.data.ok && !gameOver && browsing === null) showHintMarks(e.data.move);
+      };
+      worker.addEventListener('message', onMsg);
+      worker.postMessage({
+        id: jobId,
+        board: board.slice(),
+        side: side,
+        level: 'normal',
+      });
+      return;
+    }
+    showHintMarks(XQAI.findBestMove(board, side, 'normal'));
+  }
+
   function newGame() {
+    cancelAI();
     board = initialBoard();
     turn = RED;
     history = [];
     snapshots = [board.slice()];
+    posHistory = [positionKey(board, turn)];
     captured = { red: [], black: [] };
     gameOver = null;
     selected = null;
     lastMove = null;
     browsing = null;
-    aiThinking = false;
     clearTimeout(hintTimer);
     $('#gameover-modal').classList.add('hidden');
     $('#browse-banner').classList.add('hidden');
@@ -505,6 +608,7 @@
 
     const i = idx(r, c);
     if (selected) {
+      if (selected.from === i) { deselect(); return; }
       const m = selected.moves.find((mm) => mm.to === i);
       if (m) { applyMove(m); return; }
     }

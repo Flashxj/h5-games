@@ -323,6 +323,19 @@
     return prefix + name + action;
   }
 
+  /* 局面指纹：棋盘 + 走棋方，用于重复局面 / 长将判定 */
+  function positionKey(board, side) {
+    let s = side === RED ? 'R' : 'B';
+    for (let i = 0; i < board.length; i++) s += board[i] || '.';
+    return s;
+  }
+
+  function countKey(keys, key) {
+    let n = 0;
+    for (let i = 0; i < keys.length; i++) if (keys[i] === key) n++;
+    return n;
+  }
+
   const XQ = {
     RED, BLACK, ROWS, COLS, NAMES, VALUE, CN_NUM,
     idx, rowOf, colOf, inBoard, sideOf, other,
@@ -332,8 +345,10 @@
     genPseudoMoves, legalMoves,
     makeMove, unmakeMove,
     fileChar, moveToChinese,
+    positionKey, countKey,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = XQ;
   if (typeof window !== 'undefined') window.XQ = XQ;
+  if (typeof self !== 'undefined') self.XQ = XQ;
 })();

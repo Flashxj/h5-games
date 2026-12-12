@@ -8,7 +8,7 @@
 
   const XQ = (typeof module !== 'undefined' && module.exports)
     ? require('./engine.js')
-    : window.XQ;
+    : (typeof window !== 'undefined' ? window.XQ : self.XQ);
 
   const {
     RED, BLACK, idx, rowOf, colOf, legalMoves,
@@ -28,7 +28,8 @@
       const r = rowOf(i), c = colOf(i);
 
       if (t === 'P') {
-        const crossed = side === RED ? (p === 'P' && r <= 4) : (p === 'p' && r >= 5);
+        // 按棋子自身颜色判断是否过河（与评估方无关，保证对称）
+        const crossed = (p === 'P' && r <= 4) || (p === 'p' && r >= 5);
         if (crossed) v += 100;          // 过河卒猛一半
         if (c >= 3 && c <= 5) v += 8;   // 中兵略优
       } else if (t === 'N' || t === 'C') {
@@ -36,7 +37,7 @@
         if (t === 'N' && (r === 4 || r === 5)) v += 10;
       } else if (t === 'R') {
         v += 15;                        // 车喜欢活跃，少量奖励过河
-        const advanced = side === RED ? (p === 'R' && r <= 4) : (p === 'r' && r >= 5);
+        const advanced = (p === 'R' && r <= 4) || (p === 'r' && r >= 5);
         if (advanced) v += 20;
       }
 
@@ -72,18 +73,20 @@
     const stand = evaluate(board, root);
     const maximizing = turn === root;
 
+    // stand-pat：可以选择「不继续吃」，作为搜索下界/上界
     if (maximizing) {
       if (stand >= beta) return stand;
       if (stand > alpha) alpha = stand;
     } else {
       if (stand <= alpha) return stand;
+      if (stand < beta) beta = stand;
     }
 
     // 只探索吃子走法（MVV-LVA 排序）
     const caps = orderMoves(board, legalMoves(board, turn).filter((m) => board[m.to]));
     if (caps.length === 0) return stand;
 
-    let best = maximizing ? -Infinity : Infinity;
+    let best = stand;
     for (const m of caps) {
       const cap = makeMove(board, m);
       const v = quiesce(board, alpha, beta, other(turn), root, ctx, qd + 1);
@@ -209,4 +212,5 @@
 
   if (typeof module !== 'undefined' && module.exports) module.exports = XQAI;
   if (typeof window !== 'undefined') window.XQAI = XQAI;
+  if (typeof self !== 'undefined') self.XQAI = XQAI;
 })();

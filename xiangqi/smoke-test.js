@@ -260,6 +260,31 @@ console.log('\n[12] AI');
     const qv = XQAI.quiesce(b4, -Infinity, Infinity, XQ.BLACK, XQ.BLACK, ctx, 0);
     ok(qv > -200, '静态搜索看到黑车可回吃炮，评分回升（' + qv + '）');
   }
+
+  // 评估对称：双方各自过河兵，红/黑视角加分一致
+  {
+    const br = setup([[9, 3, 'K'], [0, 5, 'k'], [3, 4, 'P']]);
+    const bb = setup([[9, 3, 'K'], [0, 5, 'k'], [6, 4, 'p']]);
+    eq(XQAI.evaluate(br, XQ.RED), XQAI.evaluate(bb, XQ.BLACK),
+      '己方过河兵：红视角与黑视角评分对称');
+    eq(XQAI.evaluate(bb, XQ.RED), XQAI.evaluate(br, XQ.BLACK),
+      '对方过河兵：红视角与黑视角评分对称');
+    ok(XQAI.evaluate(bb, XQ.RED) <= -200,
+      '红视角正确计入黑方过河卒加分（' + XQAI.evaluate(bb, XQ.RED) + '）');
+  }
+}
+
+/* ---------------- 13. 重复局面指纹 ---------------- */
+console.log('\n[13] 重复局面');
+{
+  const b = XQ.initialBoard();
+  const k0 = XQ.positionKey(b, XQ.RED);
+  const k1 = XQ.positionKey(b, XQ.BLACK);
+  ok(k0 !== k1, '同一棋盘不同走棋方 → 指纹不同');
+  eq(XQ.countKey([k0, k1, k0], k0), 2, 'countKey 统计正确');
+  const b2 = b.slice();
+  XQ.makeMove(b2, { from: XQ.idx(6, 4), to: XQ.idx(5, 4) });
+  ok(XQ.positionKey(b2, XQ.BLACK) !== k0, '走子后指纹变化');
 }
 
 /* ---------------- 汇总 ---------------- */
