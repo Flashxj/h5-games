@@ -940,6 +940,50 @@ if (G) {
     check("离冰后清除惯性", p.slideDir < 0);
   }
 
+  // ---- 一格通道通过性（紧碰撞 + 转角磁吸，避免缩盒穿模）----
+  section("通道通过");
+  {
+    check("碰撞内缩仅浮点容差", CFG.HITBOX_INSET > 0 && CFG.HITBOX_INSET <= 0.06);
+    check("转角磁吸侧滑配置", CFG.ASSIST_NUDGE >= 0.18 && CFG.ASSIST_RANGE >= 0.35);
+    G.debug().backToMenu();
+    ticks(5);
+    G.debug().startStage(0);
+    advance(1600);
+    const d = G.debug();
+    const p = d.players[0];
+    const m = d.map;
+    // 竖直一格通道：左右砖墙，中间空列；偏位后靠磁吸侧滑对齐再穿过
+    for (let y = 4; y <= 16; y++) {
+      for (let x = 8; x <= 12; x++) m[y][x] = 0;
+      m[y][9] = 1;
+      m[y][11] = 1;
+    }
+    for (const e of d.enemies) { e.alive = false; e.bullets.length = 0; }
+    d.enemies.length = 0;
+    d.spawnQueue.length = 0;
+    d.spawnQueue.push({ type: 1, powerup: false });
+    d.enemies.push({
+      kind: "e1", type: 1, alive: true, cx: 20, cy: 2, dir: 2, size: 1,
+      spawnFx: 999999, shield: 0, bullets: [], hp: 1, maxHp: 1, slideDir: -1,
+      updateBullets() {}, fire() { return false; },
+      isEnemy() { return true; }, isPlayer() { return false; },
+    });
+    ["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].forEach(up);
+    p.alive = true;
+    p.spawnFx = 0;
+    p.shield = 999;
+    p.slideDir = -1;
+    p.cx = 10.28;
+    p.cy = 5;
+    p.dir = 2;
+    const y0 = p.cy;
+    key("KeyS");
+    ticks(90);
+    up("KeyS");
+    check("偏位仍能磁吸入一格通道", p.cy > y0 + 2.5 && Math.abs(p.cx - 10) < 0.08);
+    check("通道测试后仍在战斗", d.state === "play");
+  }
+
   // ---- HTML 引用完整性 ----
   section("交付检查");
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");

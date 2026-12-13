@@ -569,7 +569,8 @@ const Game = (() => {
   // ---- 移动与碰撞 ----
   function canOccupy(tank, nx, ny) {
     const s = tank.size || 1;
-    const m = 0.02;
+    // 仅浮点容差；通道手感不靠缩小碰撞盒（避免车身穿进墙）
+    const m = CFG.HITBOX_INSET != null ? CFG.HITBOX_INSET : 0.04;
     const x0 = Math.floor(nx + m), x1 = Math.ceil(nx + s - m) - 1;
     const y0 = Math.floor(ny + m), y1 = Math.ceil(ny + s - m) - 1;
     for (let y = y0; y <= y1; y++) {
@@ -616,18 +617,37 @@ const Game = (() => {
     tank.dir = dir;
     tank.moved = false;
     if (attemptMove(tank, d, speed)) return true;
-    // 转角辅助：贴墙时向网格对齐方向微调，便于滑入通道
+    // 转角磁吸：碰撞保持贴格，不靠缩盒；贴墙前进时若对齐整数格后能通过，则侧滑吸入通道
     if (assist) {
       const axis = (dir === 0 || dir === 2) ? "x" : "y";
       const cur = axis === "x" ? tank.cx : tank.cy;
-      const targets = [Math.round(cur), Math.floor(cur), Math.ceil(cur)];
+      const range = CFG.ASSIST_RANGE != null ? CFG.ASSIST_RANGE : 0.42;
+      const maxNudge = Math.max(speed * 4, CFG.ASSIST_NUDGE != null ? CFG.ASSIST_NUDGE : 0.24);
+      const targets = [Math.round(cur), Math.floor(cur), Math.ceil(cur)]
+        .filter((t, i, arr) => arr.indexOf(t) === i)
+        .filter((t) => {
+          const dist = Math.abs(t - cur);
+          return dist >= 0.008 && dist <= range;
+        })
+        .sort((a, b) => Math.abs(a - cur) - Math.abs(b - cur));
       for (const tgt of targets) {
-        if (Math.abs(tgt - cur) < 0.02) continue;
-        const nudge = Math.sign(tgt - cur) * Math.min(Math.abs(tgt - cur), speed);
+        // 先探测：完全对齐后能否前进——只有通道真能过才磁吸，避免乱蹭墙
+        const px = axis === "x" ? tgt : tank.cx;
+        const py = axis === "y" ? tgt : tank.cy;
+        if (!canOccupy(tank, px + d.x * speed, py + d.y * speed)) continue;
+
         const sx = tank.cx, sy = tank.cy;
-        if (axis === "x") tank.cx = cur + nudge; else tank.cy = cur + nudge;
+        const nudge = Math.sign(tgt - cur) * Math.min(Math.abs(tgt - cur), maxNudge);
+        const nx = axis === "x" ? cur + nudge : tank.cx;
+        const ny = axis === "y" ? cur + nudge : tank.cy;
+        if (!canOccupy(tank, nx, ny)) continue;
+        tank.cx = nx;
+        tank.cy = ny;
+        // 已对齐或足够近时顺带前进；否则先保留侧滑进度，下几帧继续吸入
         if (attemptMove(tank, d, speed)) return true;
-        tank.cx = sx; tank.cy = sy;
+        tank.moved = true;
+        tank.frame++;
+        return true;
       }
     }
     return false;

@@ -11,6 +11,11 @@ const CFG = {
   ENEMY_SLOW: 0.024,
   ENEMY_FAST: 0.045,
   BULLET_SPEED: 0.14,
+  // 碰撞内缩仅作浮点容差（过大易穿模）；通道手感靠转角磁吸辅助
+  HITBOX_INSET: 0.04,
+  // 贴墙前进：若对齐到整数格后能前进，则侧滑吸入通道（每帧最大侧滑 / 触发半径）
+  ASSIST_NUDGE: 0.24,
+  ASSIST_RANGE: 0.42,
   ENEMIES_PER_STAGE: 20,
   MAX_ON_FIELD: 5,
   SPAWN_INTERVAL: 150, // 帧间隔

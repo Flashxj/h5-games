@@ -3,7 +3,8 @@
 
 const Tanks3D = (() => {
   const COLORS = {
-    p1: 0xe8c93f, p2: 0x68d0e8,
+    // 玩家：高饱和亮金 / 亮青，自带一点“发光底色”，与敌军暖红灰拉开
+    p1: 0xffd84a, p2: 0x4ad8ff,
     // e1 灰玫 / e2 浅粉快车 / e3 紫火力 / e4 绯红重甲
     e1: 0xa87878, e2: 0xd4a090, e3: 0x7a5a9e, e4: 0xc04048,
     boss: 0xc04a55,
@@ -97,7 +98,18 @@ const Tanks3D = (() => {
         muzzleR: 0.09, scale: 1.08, style: "armor",
       };
     }
-    // e1 / 玩家 / boss 默认轮廓
+    // 玩家：略放大 + 更鼓的炮塔，轮廓上区别于 e1
+    if (kind === "p1" || kind === "p2") {
+      return {
+        trackW: 0.24, trackH: 0.36, trackL: 1.1, trackX: 0.44,
+        hullW: 0.78, hullH: 0.22, hullL: 0.84, hullY: 0.32,
+        upperW: 0.68, upperH: 0.16, upperL: 0.58,
+        turretY: 0.68, turretR0: 0.27, turretR1: 0.31, turretH: 0.26,
+        barrelLen: 0.78, barrelR0: 0.05, barrelR1: 0.066, muzzleZ: 0.94,
+        muzzleR: 0.078, scale: 1.06, style: "hero",
+      };
+    }
+    // e1 / boss 默认轮廓
     return {
       trackW: 0.22, trackH: 0.34, trackL: 1.08, trackX: 0.42,
       hullW: 0.72, hullH: 0.2, hullL: 0.78, hullY: 0.3,
@@ -313,28 +325,42 @@ const Tanks3D = (() => {
     group.userData.kind = kind;
     group.userData.muzzleZ = MUZZLE_Z;
     const v = enemyVariant(kind);
+    const isPlayer = kind === "p1" || kind === "p2";
     const base = COLORS[kind] || 0x9c9c9c;
-    const accent = kind === "p1" ? 0xfff1a8 : kind === "p2" ? 0xb8f0ff : 0xff8a80;
+    const accent = kind === "p1" ? 0xfff6c0 : kind === "p2" ? 0xd8f8ff : 0xff8a80;
+    const mark = kind === "p1" ? 0xffffff : kind === "p2" ? 0xe8fbff : 0xff8a80;
     const bodyMat = mat(base, {
-      metalness: 0.58, roughness: 0.34,
+      metalness: isPlayer ? 0.42 : 0.58,
+      roughness: isPlayer ? 0.28 : 0.34,
       map: armor.map, normalMap: armor.normalMap, normalScale: armor.normalScale,
+      // 玩家车身自发光：战场暖雾里也能一眼认出
+      emissive: isPlayer ? base : 0x000000,
+      emissiveIntensity: isPlayer ? 0.32 : 0,
     });
     const bodyDark = mat(
-      new THREE.Color(base).multiplyScalar(0.72).getHex(),
+      new THREE.Color(base).multiplyScalar(isPlayer ? 0.78 : 0.72).getHex(),
       {
-        metalness: 0.5, roughness: 0.42,
+        metalness: isPlayer ? 0.4 : 0.5,
+        roughness: isPlayer ? 0.34 : 0.42,
         map: armor.map, normalMap: armor.normalMap, normalScale: armor.normalScale,
+        emissive: isPlayer ? base : 0x000000,
+        emissiveIntensity: isPlayer ? 0.18 : 0,
       }
     );
     const darkMat = mat(0x1a1f28, { metalness: 0.72, roughness: 0.28 });
-    const gunMat = mat(0xd0d6e0, { metalness: 0.85, roughness: 0.2 });
+    const gunMat = mat(isPlayer ? 0xe8eef8 : 0xd0d6e0, { metalness: 0.85, roughness: 0.2 });
     const trackMat = mat(0xffffff, {
       metalness: 0.3, roughness: 0.72,
       map: track.map, normalMap: track.normalMap, normalScale: track.normalScale,
     });
     const rubberMat = mat(0x0a0c10, { metalness: 0.15, roughness: 0.9 });
     const trimMat = mat(accent, {
-      metalness: 0.4, roughness: 0.42, emissive: accent, emissiveIntensity: 0.14,
+      metalness: 0.35, roughness: 0.35,
+      emissive: accent, emissiveIntensity: isPlayer ? 0.55 : 0.14,
+    });
+    const markMat = mat(mark, {
+      metalness: 0.2, roughness: 0.4,
+      emissive: mark, emissiveIntensity: isPlayer ? 0.65 : 0,
     });
     const plateMat = mat(
       new THREE.Color(base).multiplyScalar(0.55).getHex(),
@@ -388,10 +414,11 @@ const Tanks3D = (() => {
     glacis.rotation.x = v.style === "armor" ? -0.28 : -0.42;
     addBox(group, new THREE.BoxGeometry(v.upperW, v.upperH, v.upperL), bodyMat, 0, v.hullY + 0.14, 0.06);
     addBox(group, new THREE.BoxGeometry(v.upperW - 0.04, v.upperH + 0.02, 0.22), bodyDark, 0, v.hullY + 0.12, v.hullL * 0.48);
-    // 侧裙
+    // 侧裙（玩家用高亮识别条，敌军保持深色）
     const skirtH = v.style === "armor" ? 0.28 : v.style === "fast" ? 0.14 : 0.2;
-    addBox(group, new THREE.BoxGeometry(0.05, skirtH, v.hullL + 0.05), darkMat, -tx + 0.04, v.hullY + 0.02, 0);
-    addBox(group, new THREE.BoxGeometry(0.05, skirtH, v.hullL + 0.05), darkMat, tx - 0.04, v.hullY + 0.02, 0);
+    const skirtMat = isPlayer ? trimMat : darkMat;
+    addBox(group, new THREE.BoxGeometry(0.05, skirtH, v.hullL + 0.05), skirtMat, -tx + 0.04, v.hullY + 0.02, 0);
+    addBox(group, new THREE.BoxGeometry(0.05, skirtH, v.hullL + 0.05), skirtMat, tx - 0.04, v.hullY + 0.02, 0);
 
     if (v.style !== "fast") {
       addBox(group, new THREE.BoxGeometry(0.14, 0.1, 0.28), darkMat, -v.upperW * 0.35, v.hullY + 0.22, 0.22);
@@ -473,7 +500,7 @@ const Tanks3D = (() => {
     muzzle.name = "muzzle";
     group.add(muzzle);
 
-    if (v.style === "power" || v.style === "std" || v.style === "basic") {
+    if (v.style === "power" || v.style === "std" || v.style === "basic" || v.style === "hero") {
       const coax = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.28, 6), gunMat);
       coax.rotation.x = Math.PI / 2;
       coax.position.set(0.1, turretY - 0.02, -0.42);
@@ -481,10 +508,19 @@ const Tanks3D = (() => {
     }
 
     // —— 前灯 / 识别条 / 排气管 ——
-    const lampMat = mat(0xffe8a0, { emissive: 0xffcc66, emissiveIntensity: 0.75, metalness: 0.1 });
-    addBox(group, new THREE.BoxGeometry(0.08, 0.06, 0.05), lampMat, -0.2, v.hullY + 0.06, -v.hullL * 0.5);
-    addBox(group, new THREE.BoxGeometry(0.08, 0.06, 0.05), lampMat, 0.2, v.hullY + 0.06, -v.hullL * 0.5);
-    addBox(group, new THREE.BoxGeometry(v.upperW * 0.75, 0.035, 0.05), trimMat, 0, v.hullY + 0.22, 0.3);
+    const lampMat = mat(
+      isPlayer ? accent : 0xffe8a0,
+      {
+        emissive: isPlayer ? accent : 0xffcc66,
+        emissiveIntensity: isPlayer ? 1.1 : 0.75,
+        metalness: 0.1,
+      }
+    );
+    const lampW = isPlayer ? 0.12 : 0.08;
+    const lampH = isPlayer ? 0.08 : 0.06;
+    addBox(group, new THREE.BoxGeometry(lampW, lampH, 0.06), lampMat, -0.22, v.hullY + 0.06, -v.hullL * 0.5);
+    addBox(group, new THREE.BoxGeometry(lampW, lampH, 0.06), lampMat, 0.22, v.hullY + 0.06, -v.hullL * 0.5);
+    addBox(group, new THREE.BoxGeometry(v.upperW * 0.75, isPlayer ? 0.05 : 0.035, 0.05), trimMat, 0, v.hullY + 0.22, 0.3);
 
     if (v.style === "fast") {
       // 单排气 + 低矮尾翼，强调轻快
@@ -517,17 +553,76 @@ const Tanks3D = (() => {
       group.add(cupola);
     }
 
-    // 玩家天线
-    if (kind === "p1" || kind === "p2") {
-      const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.015, 0.55, 5), gunMat);
-      ant.position.set(0.16, turretY + 0.35, 0.08);
-      ant.rotation.z = 0.12;
-      group.add(ant);
-      addBox(
-        group, new THREE.SphereGeometry(0.035, 6, 6),
-        mat(accent, { emissive: accent, emissiveIntensity: 0.5 }),
-        0.18, turretY + 0.6, 0.08
+    // 玩家专属识别件：亮裙条、V 型车头标、炮塔光环、顶灯、编号牌、双天线
+    if (isPlayer) {
+      // 车头白色 V 形箭头（俯视一眼可辨“友军”）
+      addBox(group, new THREE.BoxGeometry(0.1, 0.05, 0.34), markMat, -0.14, v.hullY + 0.12, -v.hullL * 0.28)
+        .rotation.y = 0.45;
+      addBox(group, new THREE.BoxGeometry(0.1, 0.05, 0.34), markMat, 0.14, v.hullY + 0.12, -v.hullL * 0.28)
+        .rotation.y = -0.45;
+      addBox(group, new THREE.BoxGeometry(0.18, 0.05, 0.1), markMat, 0, v.hullY + 0.12, -v.hullL * 0.42);
+
+      // 两侧赛车条（白底 + 色条叠层）
+      for (const sx of [-1, 1]) {
+        addBox(
+          group, new THREE.BoxGeometry(0.04, 0.1, v.hullL * 0.7),
+          markMat, sx * (v.hullW * 0.5 + 0.01), v.hullY + 0.04, 0.04
+        );
+        addBox(
+          group, new THREE.BoxGeometry(0.035, 0.06, v.hullL * 0.55),
+          trimMat, sx * (v.hullW * 0.5 + 0.03), v.hullY + 0.05, 0.06
+        );
+      }
+
+      // 炮塔顶识别环（敌军是红球，我方是亮色环）
+      const halo = new THREE.Mesh(
+        new THREE.TorusGeometry(v.turretR1 * 0.72, 0.028, 8, 20),
+        mat(accent, { emissive: accent, emissiveIntensity: 0.85, metalness: 0.2, roughness: 0.35 })
       );
+      halo.rotation.x = Math.PI / 2;
+      halo.position.y = turretY + v.turretH * 0.52;
+      group.add(halo);
+
+      // 顶部大号信标灯
+      const beacon = new THREE.Mesh(
+        new THREE.SphereGeometry(0.07, 10, 10),
+        mat(accent, { emissive: accent, emissiveIntensity: 1.25, metalness: 0.05, roughness: 0.25 })
+      );
+      beacon.position.set(0, turretY + v.turretH * 0.85, 0);
+      group.add(beacon);
+      const beaconStem = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.02, 0.03, 0.08, 6),
+        darkMat
+      );
+      beaconStem.position.set(0, turretY + v.turretH * 0.62, 0);
+      group.add(beaconStem);
+
+      // 炮塔后编号牌（P1=竖条，P2=双竖条，俯视/斜视都可读）
+      addBox(group, new THREE.BoxGeometry(0.28, 0.16, 0.05), darkMat, 0, turretY + 0.02, v.turretR1 * 0.78);
+      if (kind === "p1") {
+        addBox(group, new THREE.BoxGeometry(0.07, 0.14, 0.04), markMat, 0, turretY + 0.02, v.turretR1 * 0.82);
+      } else {
+        addBox(group, new THREE.BoxGeometry(0.055, 0.14, 0.04), markMat, -0.055, turretY + 0.02, v.turretR1 * 0.82);
+        addBox(group, new THREE.BoxGeometry(0.055, 0.14, 0.04), markMat, 0.055, turretY + 0.02, v.turretR1 * 0.82);
+      }
+
+      // 双天线 + 发光球尖
+      for (const [ax, az, tilt] of [[0.18, 0.1, 0.14], [-0.16, 0.06, -0.1]]) {
+        const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.016, 0.62, 5), gunMat);
+        ant.position.set(ax, turretY + 0.38, az);
+        ant.rotation.z = tilt;
+        group.add(ant);
+        const tip = new THREE.Mesh(
+          new THREE.SphereGeometry(0.04, 8, 8),
+          mat(accent, { emissive: accent, emissiveIntensity: 1.0, metalness: 0.1 })
+        );
+        tip.position.set(ax + tilt * 0.28, turretY + 0.68, az);
+        group.add(tip);
+      }
+
+      // 履带上沿高亮护板，强化“亮色装甲车”轮廓
+      addBox(group, new THREE.BoxGeometry(v.trackW + 0.02, 0.04, v.trackL * 0.92), trimMat, -tx, 0.18 + v.trackH / 2 + 0.02, 0);
+      addBox(group, new THREE.BoxGeometry(v.trackW + 0.02, 0.04, v.trackL * 0.92), trimMat, tx, 0.18 + v.trackH / 2 + 0.02, 0);
     }
 
     if (kind === "boss") {

@@ -1,8 +1,8 @@
 * { margin: 0; padding: 0; box-sizing: border-box; }
 
 :root {
-  --p1: #ffd23f;
-  --p2: #68d0e8;
+  --p1: #ffd84a;
+  --p2: #4ad8ff;
   --enemy: #ff5252;
   /* 暖钢 / 沙尘：对齐泥土战场 */
   --bg: #14110c;
@@ -74,7 +74,7 @@ body {
   display: flex;
   align-items: baseline;
   gap: 12px;
-  background: linear-gradient(180deg, #fff3c2, #e8c93f 55%, #b8962a);
+  background: linear-gradient(180deg, #fff8d0, #ffd84a 55%, #c9a020);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -221,7 +221,7 @@ canvas.webgl-board {
   margin: 2px 0 8px;
 }
 .bar-fill.hp.p1 { background: linear-gradient(90deg, #c9a020, #ffe08a); }
-.bar-fill.hp.p2 { background: linear-gradient(90deg, #2a8aaa, #68d0e8); }
+.bar-fill.hp.p2 { background: linear-gradient(90deg, #1a7aaa, #4ad8ff); }
 
 /* ===== BOSS 警报 ===== */
 .boss-warn {
