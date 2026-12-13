@@ -824,7 +824,7 @@ if (G) {
   {
     const sceneSrc = fs.readFileSync(path.join(__dirname, "js/scene.js"), "utf8");
     const gameSrc = fs.readFileSync(path.join(__dirname, "js/game.js"), "utf8");
-    check("scene 固定最高画质", /qualitySettings\s*\(/.test(sceneSrc) && /shadowMapSize:\s*2048/.test(sceneSrc));
+    check("scene 固定画质且实例化地形", /qualitySettings\s*\(/.test(sceneSrc) && /shadowMapSize:\s*1024/.test(sceneSrc) && /InstancedMesh/.test(sceneSrc));
     check("scene 无画质切换 API", !/setQuality\s*\(/.test(sceneSrc) && !/getQuality\s*\(/.test(sceneSrc));
     check("game 无画质切换", !/setQualityKey|cycleQuality|tank3d_quality/.test(gameSrc));
     check("scene 水面索引列表", /waterList/.test(sceneSrc));

@@ -11,12 +11,19 @@ const Tanks3D = (() => {
 
   function mat(color, opts) {
     opts = opts || {};
-    return new THREE.MeshStandardMaterial({
+    const rough = opts.roughness != null ? opts.roughness : 0.38;
+    const metal = opts.metalness != null ? opts.metalness : 0.55;
+    const shininess = Math.max(6, (1 - rough) * 80 * (0.35 + metal));
+    const spec = (30 + metal * 190) / 255;
+    return new THREE.MeshPhongMaterial({
       color,
-      metalness: opts.metalness != null ? opts.metalness : 0.55,
-      roughness: opts.roughness != null ? opts.roughness : 0.38,
+      map: opts.map || null,
+      normalMap: opts.normalMap || null,
+      normalScale: opts.normalScale || new THREE.Vector2(0.8, 0.8),
+      shininess,
+      specular: new THREE.Color(spec, spec, spec),
       emissive: opts.emissive != null ? opts.emissive : 0x000000,
-      emissiveIntensity: opts.emissiveIntensity != null ? opts.emissiveIntensity : 0,
+      emissiveIntensity: opts.emissiveIntensity != null ? opts.emissiveIntensity : 1,
       transparent: !!opts.transparent,
       opacity: opts.opacity != null ? opts.opacity : 1,
       flatShading: !!opts.flat,
@@ -101,29 +108,240 @@ const Tanks3D = (() => {
     };
   }
 
-  function makeTankMesh(kind, bossKind) {
+  let armorTex = null;
+  let armorNormal = null;
+  let trackTex = null;
+  let trackNormal = null;
+
+  function tankHash(n) {
+    const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+    return x - Math.floor(x);
+  }
+
+  function tankDataTex(size, fill, srgb) {
+    const c = document.createElement("canvas");
+    c.width = c.height = size;
+    const ctx = c.getContext("2d");
+    const img = ctx.createImageData(size, size);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const v = fill(x, y, size);
+        const i = (y * size + x) * 4;
+        img.data[i] = v[0];
+        img.data[i + 1] = v[1];
+        img.data[i + 2] = v[2];
+        img.data[i + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  function tankNormal(size, heightFn, strength) {
+    const h = new Float32Array(size * size);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) h[y * size + x] = heightFn(x, y, size);
+    }
+    const at = (x, y) => h[(((y % size) + size) % size) * size + (((x % size) + size) % size)];
+    return tankDataTex(size, (x, y) => {
+      const l = at(x - 1, y), r = at(x + 1, y);
+      const u = at(x, y - 1), d = at(x, y + 1);
+      let nx = (l - r) * strength;
+      let ny = (u - d) * strength;
+      const nz = 1;
+      const inv = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz);
+      return [(nx * inv * 0.5 + 0.5) * 255, (ny * inv * 0.5 + 0.5) * 255, (nz * inv * 0.5 + 0.5) * 255];
+    }, false);
+  }
+
+  function ensureTankTextures() {
+    if (armorTex) return;
+    const S = 256;
+    function panel(px, py) {
+      const gx = (px * 4) % 1;
+      const gy = (py * 4) % 1;
+      return Math.min(gx, 1 - gx, gy, 1 - gy);
+    }
+    armorTex = tankDataTex(S, (x, y, s) => {
+      const px = x / s, py = y / s;
+      const edge = panel(px, py);
+      const n = tankHash(x * 0.17 + y * 0.23);
+      let v = 214 + n * 18;
+      if (edge < 0.04) v = 92;
+      else if (edge < 0.07) v = 168;
+      else if (edge > 0.42) v -= 10;
+      const rivet = Math.hypot((px * 4) % 1 - 0.5, (py * 4) % 1 - 0.5);
+      if (rivet < 0.08) v = 246;
+      else if (rivet < 0.12) v = 120;
+      if (Math.abs(py - px * 0.35 - 0.2) < 0.004 && px > 0.15 && px < 0.8) v += 24;
+      if (v < 0) v = 0;
+      else if (v > 255) v = 255;
+      return [v, v, v];
+    }, true);
+    armorNormal = tankNormal(S, (x, y, s) => {
+      const edge = panel(x / s, y / s);
+      let h = 0.72;
+      if (edge < 0.04) h = 0.2;
+      else if (edge < 0.1) h = 0.2 + (edge - 0.04) / 0.06 * 0.5;
+      const rivet = Math.hypot(((x / s) * 4) % 1 - 0.5, ((y / s) * 4) % 1 - 0.5);
+      if (rivet < 0.09) h = 0.95;
+      return h;
+    }, 3.1);
+    function tread(py) {
+      const f = (py * 8) % 1;
+      return f < 0.62 ? 0.78 : 0.22;
+    }
+    trackTex = tankDataTex(S, (x, y, s) => {
+      const h = tread(y / s);
+      const n = tankHash(x * 0.4 + y * 0.1);
+      const wear = 40 + h * 70 + n * 12;
+      const bolt = Math.hypot(((x / s) * 6) % 1 - 0.5, ((y / s) * 8) % 1 - 0.3);
+      const v = bolt < 0.08 ? wear + 50 : wear;
+      return [v * 0.85, v * 0.88, v * 0.82];
+    }, true);
+    trackNormal = tankNormal(S, (x, y, s) => tread(y / s), 3.4);
+    trackTex.wrapS = trackTex.wrapT = THREE.RepeatWrapping;
+    trackNormal.wrapS = trackNormal.wrapT = THREE.RepeatWrapping;
+    trackTex.repeat.set(1, 3);
+    trackNormal.repeat.copy(trackTex.repeat);
+    const armorScale = new THREE.Vector2(0.9, 0.9);
+    ensureTankTextures.armor = { map: armorTex, normalMap: armorNormal, normalScale: armorScale };
+    ensureTankTextures.track = { map: trackTex, normalMap: trackNormal, normalScale: new THREE.Vector2(1.1, 1.1) };
+  }
+
+  function mergeParts(meshes) {
+    let vertCount = 0;
+    let indexCount = 0;
+    const items = [];
+    for (let m = 0; m < meshes.length; m++) {
+      const mesh = meshes[m];
+      mesh.updateMatrix();
+      const g = mesh.geometry;
+      const pos = g.getAttribute("position");
+      const index = g.getIndex();
+      vertCount += pos.count;
+      indexCount += index ? index.count : pos.count;
+      items.push({ mesh, pos, norm: g.getAttribute("normal"), uv: g.getAttribute("uv"), index });
+    }
+    const positions = new Float32Array(vertCount * 3);
+    const normals = new Float32Array(vertCount * 3);
+    const uvs = new Float32Array(vertCount * 2);
+    const indices = indexCount > 65535 ? new Uint32Array(indexCount) : new Uint16Array(indexCount);
+    const normalMatrix = new THREE.Matrix3();
+    const v = new THREE.Vector3();
+    const nrm = new THREE.Vector3();
+    let vOff = 0;
+    let iOff = 0;
+    for (let k = 0; k < items.length; k++) {
+      const it = items[k];
+      normalMatrix.getNormalMatrix(it.mesh.matrix);
+      const pc = it.pos.count;
+      for (let i = 0; i < pc; i++) {
+        v.fromBufferAttribute(it.pos, i).applyMatrix4(it.mesh.matrix);
+        const o = (vOff + i) * 3;
+        positions[o] = v.x;
+        positions[o + 1] = v.y;
+        positions[o + 2] = v.z;
+        if (it.norm) {
+          nrm.fromBufferAttribute(it.norm, i).applyMatrix3(normalMatrix).normalize();
+          normals[o] = nrm.x;
+          normals[o + 1] = nrm.y;
+          normals[o + 2] = nrm.z;
+        }
+        const uv = it.uv;
+        uvs[(vOff + i) * 2] = uv ? uv.getX(i) : 0;
+        uvs[(vOff + i) * 2 + 1] = uv ? uv.getY(i) : 0;
+      }
+      if (it.index) {
+        for (let i = 0; i < it.index.count; i++) indices[iOff++] = it.index.getX(i) + vOff;
+      } else {
+        for (let i = 0; i < pc; i++) indices[iOff++] = vOff + i;
+      }
+      vOff += pc;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+    geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(new THREE.BufferAttribute(indices, 1));
+    return geo;
+  }
+
+  function bakeStaticMeshes(group) {
+    const buckets = new Map();
+    const children = group.children.slice();
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i];
+      if (!child.isMesh || child.name === "shield" || child.name === "chargeWarn") continue;
+      group.remove(child);
+      let list = buckets.get(child.material);
+      if (!list) {
+        list = [];
+        buckets.set(child.material, list);
+      }
+      list.push(child);
+    }
+    buckets.forEach((meshes, material) => {
+      let paint = false;
+      for (let i = 0; i < meshes.length; i++) {
+        if (meshes[i].userData.paint === "body") paint = true;
+      }
+      const geo = mergeParts(meshes);
+      if (material.normalMap) geo.computeTangents();
+      const merged = new THREE.Mesh(geo, material);
+      if (paint) merged.userData.paint = "body";
+      merged.castShadow = false;
+      merged.receiveShadow = true;
+      merged.matrixAutoUpdate = false;
+      merged.updateMatrix();
+      group.add(merged);
+    });
+  }
+
+  const tankTemplates = new Map();
+
+  function buildTankTemplate(kind, bossKind) {
     bossKind = bossKind || 0;
+    ensureTankTextures();
+    const armor = ensureTankTextures.armor;
+    const track = ensureTankTextures.track;
     const group = new THREE.Group();
     group.userData.kind = kind;
     group.userData.muzzleZ = MUZZLE_Z;
     const v = enemyVariant(kind);
     const base = COLORS[kind] || 0x9c9c9c;
     const accent = kind === "p1" ? 0xfff1a8 : kind === "p2" ? 0xb8f0ff : 0xff8a80;
-    const bodyMat = mat(base, { metalness: 0.58, roughness: 0.34 });
+    const bodyMat = mat(base, {
+      metalness: 0.58, roughness: 0.34,
+      map: armor.map, normalMap: armor.normalMap, normalScale: armor.normalScale,
+    });
     const bodyDark = mat(
       new THREE.Color(base).multiplyScalar(0.72).getHex(),
-      { metalness: 0.5, roughness: 0.42 }
+      {
+        metalness: 0.5, roughness: 0.42,
+        map: armor.map, normalMap: armor.normalMap, normalScale: armor.normalScale,
+      }
     );
     const darkMat = mat(0x1a1f28, { metalness: 0.72, roughness: 0.28 });
     const gunMat = mat(0xd0d6e0, { metalness: 0.85, roughness: 0.2 });
-    const trackMat = mat(0x10141c, { metalness: 0.22, roughness: 0.82 });
+    const trackMat = mat(0xffffff, {
+      metalness: 0.3, roughness: 0.72,
+      map: track.map, normalMap: track.normalMap, normalScale: track.normalScale,
+    });
     const rubberMat = mat(0x0a0c10, { metalness: 0.15, roughness: 0.9 });
     const trimMat = mat(accent, {
       metalness: 0.4, roughness: 0.42, emissive: accent, emissiveIntensity: 0.14,
     });
     const plateMat = mat(
       new THREE.Color(base).multiplyScalar(0.55).getHex(),
-      { metalness: 0.45, roughness: 0.55 }
+      {
+        metalness: 0.45, roughness: 0.55,
+        map: armor.map, normalMap: armor.normalMap, normalScale: armor.normalScale,
+      }
     );
     const scale = kind === "boss" ? 1.85 : v.scale;
     const tx = v.trackX;
@@ -391,14 +609,28 @@ const Tanks3D = (() => {
     shield.visible = false;
     shield.name = "shield";
     group.add(shield);
+    shield.castShadow = false;
+    shield.receiveShadow = false;
+    bakeStaticMeshes(group);
+    return group;
+  }
 
+  function makeTankMesh(kind, bossKind) {
+    bossKind = bossKind || 0;
+    const key = kind + ":" + bossKind;
+    let tpl = tankTemplates.get(key);
+    if (!tpl) {
+      tpl = buildTankTemplate(kind, bossKind);
+      tankTemplates.set(key, tpl);
+    }
+    const group = tpl.clone(true);
     cloneMats(group);
     const flashMats = [];
     const bodyMats = [];
     group.traverse((o) => {
       if (!o.isMesh) return;
       o.castShadow = false;
-      o.receiveShadow = true;
+      if (o.name === "shield" || o.name === "chargeWarn") o.receiveShadow = false;
       if (o.material && o.material.emissive && o.name !== "shield" && o.name !== "chargeWarn") {
         flashMats.push(o);
       }
@@ -658,15 +890,15 @@ const Tanks3D = (() => {
     ensureEagleTextures();
     const g = new THREE.Group();
 
-    const pedMat = new THREE.MeshStandardMaterial({
+    const pedMat = new THREE.MeshPhongMaterial({
       map: eaglePedestalTex,
-      metalness: 0.78,
-      roughness: 0.32,
+      shininess: 46,
+      specular: new THREE.Color(0x9aa0a8),
     });
-    const emblemMat = new THREE.MeshStandardMaterial({
+    const emblemMat = new THREE.MeshPhongMaterial({
       map: eagleTexAlive,
-      metalness: 0.35,
-      roughness: 0.45,
+      shininess: 20,
+      specular: new THREE.Color(0x665533),
       transparent: true,
       emissive: 0x6a4a10,
       emissiveIntensity: 0.12,
@@ -716,8 +948,8 @@ const Tanks3D = (() => {
       mats.topMat.emissiveIntensity = 0.05;
       mats.topMat.needsUpdate = true;
       mats.pedMat.color.setHex(0x555555);
-      mats.pedMat.metalness = 0.4;
-      mats.pedMat.roughness = 0.85;
+      mats.pedMat.shininess = 8;
+      mats.pedMat.specular.setHex(0x333333);
       return;
     }
     root.traverse((o) => {
@@ -922,7 +1154,7 @@ const Tanks3D = (() => {
 
   function powerupTexture(kind) {
     if (powerupTexCache[kind]) return powerupTexCache[kind];
-    const size = 128;
+    const size = 256;
     const c = document.createElement("canvas");
     c.width = c.height = size;
     drawPowerupIcon(c.getContext("2d"), kind, size);

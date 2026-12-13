@@ -10,36 +10,86 @@ const Effects3D = (() => {
     let shakeT = 0, shakeDur = 0, shakeMag = 0;
     let ox = 0, oy = 0;
 
-    const geo = new THREE.SphereGeometry(1, 5, 5);
-    const pool = [];
+    const PART_CAP = Math.max(32, maxParts | 0);
+    const geo = new THREE.SphereGeometry(1, 5, 4);
+    const opacityAttr = new THREE.InstancedBufferAttribute(new Float32Array(PART_CAP), 1);
+    opacityAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute("instanceOpacity", opacityAttr);
+    const partMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+      vertexShader: `
+        attribute float instanceOpacity;
+        varying float vOp;
+        varying vec3 vColor;
+        void main() {
+          vOp = instanceOpacity;
+          #ifdef USE_INSTANCING_COLOR
+            vColor = instanceColor;
+          #else
+            vColor = vec3(1.0);
+          #endif
+          vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * mvPosition;
+        }
+      `,
+      fragmentShader: `
+        #include <tonemapping_pars_fragment>
+        #include <colorspace_pars_fragment>
+        varying float vOp;
+        varying vec3 vColor;
+        void main() {
+          if (vOp < 0.03) discard;
+          gl_FragColor = vec4(vColor, vOp);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+    const partMesh = new THREE.InstancedMesh(geo, partMat, PART_CAP);
+    partMesh.count = 0;
+    partMesh.frustumCulled = false;
+    partMesh.castShadow = false;
+    partMesh.receiveShadow = false;
+    partMesh.renderOrder = 4;
+    partMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    partMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(PART_CAP * 3), 3);
+    partMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    scene.add(partMesh);
 
-    function allocMesh(color, size) {
-      let m = pool.pop();
-      if (!m) {
-        m = new THREE.Mesh(
-          geo,
-          new THREE.MeshBasicMaterial({
-            color, transparent: true, depthWrite: false, fog: false,
-          })
-        );
-        m.castShadow = false;
-        m.receiveShadow = false;
-        m.frustumCulled = true;
+    const dummy = new THREE.Object3D();
+    const tmpColor = new THREE.Color();
+
+    function writeParticle(index, p) {
+      const a = Math.max(0, p.life / p.max);
+      let sx, sy, sz;
+      if (p.type === "ring") {
+        const t = 1 - a;
+        const s = (p.r0 + (p.r1 - p.r0) * t) * 2;
+        sx = s; sy = 0.05; sz = s;
+      } else if (p.type === "smoke") {
+        const sc = (p.size || 4) * (1.2 - a * 0.4) * 0.08;
+        sx = sy = sz = sc;
       } else {
-        m.material.color.set(color);
-        m.material.opacity = 1;
-        m.visible = true;
+        sx = sy = sz = p.s;
       }
-      m.scale.setScalar(size);
-      scene.add(m);
-      return m;
+      dummy.position.set(p.x, Math.max(0.02, p.y3 || 0), p.y);
+      dummy.scale.set(sx, sy, sz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      partMesh.setMatrixAt(index, dummy.matrix);
+      opacityAttr.setX(index, a);
+      tmpColor.set(p.colorHex);
+      partMesh.setColorAt(index, tmpColor);
     }
 
-    function freeMesh(m) {
-      if (!m) return;
-      scene.remove(m);
-      m.visible = false;
-      if (pool.length < 280) pool.push(m);
+    function syncParticles() {
+      partMesh.count = parts.length;
+      for (let i = 0; i < parts.length; i++) writeParticle(i, parts[i]);
+      partMesh.instanceMatrix.needsUpdate = true;
+      opacityAttr.needsUpdate = true;
+      if (partMesh.instanceColor) partMesh.instanceColor.needsUpdate = true;
     }
 
     const rnd = (a, b) => a + Math.random() * (b - a);
@@ -49,19 +99,17 @@ const Effects3D = (() => {
     }
 
     function setMaxParticles(n) {
-      maxParts = Math.max(50, n | 0);
-      while (parts.length > maxParts) {
-        const p = parts.pop();
-        freeMesh(p.mesh);
-      }
+      maxParts = Math.max(32, Math.min(PART_CAP, n | 0));
+      while (parts.length > maxParts) parts.pop();
+      syncParticles();
     }
 
     function reset() {
-      for (const p of parts) freeMesh(p.mesh);
       parts = [];
       texts = [];
       shakeT = 0; shakeDur = 0; shakeMag = 0;
       ox = oy = 0;
+      partMesh.count = 0;
     }
 
     function add(p) {
@@ -70,8 +118,9 @@ const Effects3D = (() => {
       const col = typeof p.color === "number" ? p.color
         : typeof p.color === "string" && p.color[0] === "#" ? parseInt(p.color.slice(1), 16)
         : 0xffaa66;
-      p.mesh = allocMesh(col, Math.max(0.04, size));
-      p.mesh.position.set(p.x, p.y3 != null ? p.y3 : 0.3, p.y);
+      p.colorHex = col;
+      p.s = Math.max(0.04, size);
+      p.y3 = p.y3 != null ? p.y3 : 0.3;
       parts.push(p);
     }
 
@@ -182,29 +231,19 @@ const Effects3D = (() => {
 
       if (!parts.length && !texts.length) return;
 
-      for (let i = parts.length - 1; i >= 0; i--) {
+      let alive = 0;
+      for (let i = 0; i < parts.length; i++) {
         const p = parts[i];
         p.life--;
+        if (p.life <= 0) continue;
         p.x += p.vx || 0;
         p.y += p.vy || 0;
         p.y3 = (p.y3 || 0.3) + (p.vz || 0);
         if (p.type === "smoke") p.y3 += 0.008;
-        if (p.type === "ring") {
-          const t = 1 - p.life / p.max;
-          const s = (p.r0 + (p.r1 - p.r0) * t) * 2;
-          if (p.mesh) p.mesh.scale.set(s, 0.05, s);
-        }
-        if (p.mesh) {
-          p.mesh.position.set(p.x, Math.max(0.02, p.y3), p.y);
-          const a = Math.max(0, p.life / p.max);
-          p.mesh.material.opacity = a;
-          if (p.type === "smoke") p.mesh.scale.setScalar((p.size || 4) * (1.2 - a * 0.4) * 0.08);
-        }
-        if (p.life <= 0) {
-          freeMesh(p.mesh);
-          parts.splice(i, 1);
-        }
+        parts[alive++] = p;
       }
+      parts.length = alive;
+      syncParticles();
       for (let i = texts.length - 1; i >= 0; i--) {
         texts[i].life--;
         texts[i].y -= 0.01;

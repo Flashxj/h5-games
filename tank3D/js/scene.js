@@ -6,37 +6,19 @@ const Scene3D = (() => {
     EMPTY: 0, BRICK: 1, STEEL: 2, WATER: 3, GRASS: 4, ICE: 5, BRICK_HALF: 6,
   };
 
-  /** 固定最高画质（不再提供档位切换） */
+  /**
+   * 固定画质：细节放在烘焙贴图上，运行时压像素比、阴影分辨率和光源数量。
+   * 高分屏封顶 1.5，已有足够像素时关掉 MSAA，避免和超采样叠乘。
+   */
   function qualitySettings() {
     const dpr = (typeof window !== "undefined" && window.devicePixelRatio) || 1;
+    const pixelRatio = Math.min(dpr, 1.5);
     return {
-      pixelRatio: Math.min(dpr, 2), shadows: true, shadowMapSize: 2048, propCastShadow: true,
-      grassCastShadow: true, lampLights: true, terrainCastShadow: true,
-      particleMax: 700, detail: 2, antialias: true,
-      hemi: 1.15, fill: 1.2, sun: 1.7, exposure: 1.5,
+      pixelRatio, shadows: true, shadowMapSize: 1024, propCastShadow: false,
+      grassCastShadow: false, lampLights: false, terrainCastShadow: true,
+      particleMax: 420, detail: 2, antialias: pixelRatio < 1.5,
+      hemi: 1.35, fill: 0, sun: 2.05, exposure: 1.42,
     };
-  }
-
-  function makeNoiseTexture(size, fn) {
-    const c = document.createElement("canvas");
-    c.width = c.height = size;
-    const ctx = c.getContext("2d");
-    const img = ctx.createImageData(size, size);
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        const i = (y * size + x) * 4;
-        const v = fn(x, y, size);
-        img.data[i] = v[0];
-        img.data[i + 1] = v[1];
-        img.data[i + 2] = v[2];
-        img.data[i + 3] = 255;
-      }
-    }
-    ctx.putImageData(img, 0, 0);
-    const tex = new THREE.CanvasTexture(c);
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
   }
 
   function create(canvas, wrap) {
@@ -112,9 +94,9 @@ const Scene3D = (() => {
     const sun = new THREE.DirectionalLight(0xffffff, qs.sun);
     sun.position.set(16, 28, 8);
     sun.castShadow = qs.shadows;
-    sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.04;
-    sun.shadow.radius = 2;
+    sun.shadow.bias = -0.00045;
+    sun.shadow.normalBias = 0.035;
+    sun.shadow.radius = 1.25;
     sun.shadow.camera.near = 2;
     sun.shadow.camera.far = 80;
     sun.shadow.camera.left = -22;
@@ -126,192 +108,447 @@ const Scene3D = (() => {
     const rim = new THREE.DirectionalLight(0xc8c8c8, 0.55);
     rim.position.set(-12, 10, -18);
     scene.add(rim);
-    const fill = new THREE.PointLight(0xe8e0d0, qs.fill, 50, 2);
-    fill.position.set(W / 2, 8, H / 2 + 6);
-    scene.add(fill);
-    const lampGlows = [];
+    // 点光源按片元计费，战场只留半球光 + 主光 + 轮廓光
 
-    // ---- 程序化贴图：泥土噪点（干土 + 碎石感）----
-    const dirtTex = makeNoiseTexture(128, (x, y, s) => {
-      const n = ((Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1 + 1) % 1;
-      const n2 = ((Math.sin(x * 3.1 + y * 5.7) * 12345.67) % 1 + 1) % 1;
-      const base = 0.72 + n * 0.28;
-      const pebble = n2 > 0.92 ? 1.15 : n2 < 0.08 ? 0.82 : 1;
-      const r = Math.min(255, (118 + n * 36) * base * pebble);
-      const g = Math.min(255, (86 + n * 28) * base * pebble);
-      const b = Math.min(255, (52 + n * 18) * base * pebble);
-      return [r, g, b];
-    });
-    dirtTex.repeat.set(16, 16);
+    const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 1);
+    const TEX = 256;
 
-    /** 画布贴图：把复杂造型烤进纹理，地形每格只需 1～2 个 Mesh */
-    function makeDrawTexture(size, draw) {
+    function hash01(n) {
+      const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+      return x - Math.floor(x);
+    }
+    function hash2(ix, iy) {
+      const s = Math.sin(ix * 127.1 + iy * 311.7) * 43758.5453;
+      return s - Math.floor(s);
+    }
+
+    /** 周期噪声，保证贴图左右/上下无缝，地面可以重复铺 */
+    function vnoise(x, y, period) {
+      const x0 = Math.floor(x), y0 = Math.floor(y);
+      const fx = x - x0, fy = y - y0;
+      const ux = fx * fx * (3 - 2 * fx);
+      const uy = fy * fy * (3 - 2 * fy);
+      const h = (ix, iy) => hash2(((ix % period) + period) % period, ((iy % period) + period) % period);
+      const a = h(x0, y0), b = h(x0 + 1, y0), c = h(x0, y0 + 1), d = h(x0 + 1, y0 + 1);
+      return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+    }
+
+    function fbm(x, y, period) {
+      let v = 0, amp = 0.55, f = 1, p = period;
+      for (let i = 0; i < 4; i++) {
+        v += amp * vnoise(x * f, y * f, p);
+        f *= 2;
+        amp *= 0.5;
+        p *= 2;
+      }
+      return v;
+    }
+
+    function finishTex(tex, wrap) {
+      tex.anisotropy = aniso;
+      tex.needsUpdate = true;
+      if (wrap) tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      return tex;
+    }
+
+    function makeDrawTexture(size, draw, wrap) {
       const c = document.createElement("canvas");
       c.width = c.height = size;
       const ctx = c.getContext("2d");
       draw(ctx, size);
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-      tex.needsUpdate = true;
-      return tex;
+      return finishTex(tex, wrap);
     }
 
-    function rndHash(n) {
-      const x = Math.sin(n * 127.1) * 43758.5453;
-      return x - Math.floor(x);
+    function makeDataTexture(size, fill, srgb, wrap) {
+      const c = document.createElement("canvas");
+      c.width = c.height = size;
+      const ctx = c.getContext("2d");
+      const img = ctx.createImageData(size, size);
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+          const v = fill(x, y, size);
+          const i = (y * size + x) * 4;
+          img.data[i] = v[0];
+          img.data[i + 1] = v[1];
+          img.data[i + 2] = v[2];
+          img.data[i + 3] = v.length > 3 ? v[3] : 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      return finishTex(tex, wrap);
     }
 
-    const brickTex = makeDrawTexture(128, (ctx, s) => {
-      ctx.fillStyle = "#6a5a4c";
+    /** 由高度场烘焙切线空间法线（细节在贴图里，不再堆网格） */
+    function makeNormalMap(size, heightFn, strength, wrap) {
+      const h = new Float32Array(size * size);
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) h[y * size + x] = heightFn(x, y, size);
+      }
+      const at = (x, y) => h[(((y % size) + size) % size) * size + (((x % size) + size) % size)];
+      return makeDataTexture(size, (x, y) => {
+        const l = at(x - 1, y), r = at(x + 1, y);
+        const u = at(x, y - 1), d = at(x, y + 1);
+        let nx = (l - r) * strength;
+        let ny = (u - d) * strength;
+        const nz = 1;
+        const inv = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz);
+        nx *= inv; ny *= inv;
+        return [(nx * 0.5 + 0.5) * 255, (ny * 0.5 + 0.5) * 255, ((nz * inv) * 0.5 + 0.5) * 255, 255];
+      }, false, wrap);
+    }
+
+    function clampByte(v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+
+    // 灰度泥土：色相交给材质颜色，关卡生物群系仍可染成雪地 / 丛林 / 湿地
+    const DIRT_PERIOD = 4;
+    function dirtHeight(x, y, s) {
+      const u = (x / s) * DIRT_PERIOD, v = (y / s) * DIRT_PERIOD;
+      let h = 0.4 + fbm(u, v, DIRT_PERIOD) * 0.48;
+      const pebble = vnoise(u * 5 + 9, v * 5 + 3, DIRT_PERIOD * 5);
+      if (pebble > 0.74) h += (pebble - 0.74) * 1.15;
+      else if (pebble < 0.12) h -= 0.06;
+      return Math.max(0, Math.min(1, h));
+    }
+    const dirtTex = makeDataTexture(TEX, (x, y, s) => {
+      const u = (x / s) * DIRT_PERIOD, v = (y / s) * DIRT_PERIOD;
+      const n = fbm(u, v, DIRT_PERIOD);
+      const pebble = vnoise(u * 5 + 9, v * 5 + 3, DIRT_PERIOD * 5);
+      let tone = 158 + n * 70;
+      if (pebble > 0.8) tone += 42;
+      else if (pebble < 0.1) tone -= 32;
+      const grit = hash01(x * 0.17 + y * 0.31) * 14 - 7;
+      const c = clampByte(tone + grit);
+      return [c, c, c];
+    }, true, true);
+    const dirtNormal = makeNormalMap(TEX, dirtHeight, 2.4, true);
+    dirtTex.repeat.set(5, 5);
+    dirtNormal.repeat.copy(dirtTex.repeat);
+    dirtNormal.wrapS = dirtNormal.wrapT = THREE.RepeatWrapping;
+
+    const BRICK_COLS = 8, BRICK_ROWS = 8;
+    function brickMetrics(s) {
+      return { bw: s / BRICK_COLS, bh: s / BRICK_ROWS, gap: Math.max(4, s * 0.028) };
+    }
+    function brickHeight(x, y, s) {
+      const { bw, bh, gap } = brickMetrics(s);
+      const row = Math.min(BRICK_ROWS - 1, Math.max(0, Math.floor(y / bh)));
+      const off = (row % 2) * (bw * 0.5);
+      const period = BRICK_COLS * bw;
+      const lx = (((x - off) % period) + period) % period;
+      const col = Math.floor(lx / bw);
+      const fx = lx - col * bw;
+      const fy = y - row * bh;
+      const inset = gap * 0.5;
+      const n = hash01(row * 17.1 + col * 9.3);
+      if (fx < inset || fx > bw - inset || fy < inset || fy > bh - inset) {
+        return 0.16 + hash01(x * 0.17 + y * 0.13) * 0.05;
+      }
+      const nx = (fx - inset) / (bw - gap);
+      const ny = (fy - inset) / (bh - gap);
+      const edge = Math.min(nx, ny, 1 - nx, 1 - ny);
+      const bevel = Math.min(1, edge / 0.14);
+      let h = (0.58 + n * 0.16) * (0.72 + bevel * 0.28);
+      h += (hash01(x * 1.7 + y * 2.1) - 0.5) * 0.035;
+      if (n > 0.9 && nx > 0.62 && ny < 0.38) h *= 0.5;
+      return h;
+    }
+    function paintBricks(ctx, s, broken) {
+      const { bw, bh, gap } = brickMetrics(s);
+      ctx.fillStyle = broken ? "#3a2c26" : "#4e3c34";
       ctx.fillRect(0, 0, s, s);
-      const cols = 4, rows = 4;
-      const bw = s / cols, bh = s / rows;
-      for (let row = 0; row < rows; row++) {
+      for (let i = 0; i < 220; i++) {
+        const mx = hash01(i * 1.7) * s, my = hash01(i * 2.9) * s;
+        const g = 78 + hash01(i * 4) * 36;
+        ctx.fillStyle = `rgba(${g | 0},${(g * 0.82) | 0},${(g * 0.68) | 0},0.45)`;
+        ctx.fillRect(mx, my, 2, 2);
+      }
+      for (let row = 0; row < BRICK_ROWS; row++) {
         const off = (row % 2) * (bw * 0.5);
-        for (let col = -1; col <= cols; col++) {
-          const n = rndHash(row * 17 + col * 9);
-          const r = 150 + n * 40, g = 78 + n * 22, b = 48 + n * 12;
-          ctx.fillStyle = `rgb(${r|0},${g|0},${b|0})`;
-          const x = col * bw + off + 1;
-          const y = row * bh + 1;
-          ctx.fillRect(x, y, bw - 2, bh - 2);
-          ctx.fillStyle = "rgba(255,220,180,0.12)";
-          ctx.fillRect(x, y, bw - 2, 2);
-          ctx.fillStyle = "rgba(0,0,0,0.18)";
-          ctx.fillRect(x, y + bh - 4, bw - 2, 2);
+        for (let col = -1; col <= BRICK_COLS; col++) {
+          const n = hash01(row * 17.1 + col * 9.3);
+          const n2 = hash01(row * 3.4 + col * 8.2);
+          if (broken && n2 > 0.72) continue;
+          let r = 146 + n * 58, g = 68 + n * 32, b = 44 + n * 18;
+          if (n2 > 0.84) { r *= 0.7; g *= 0.68; b *= 0.66; }
+          else if (n2 < 0.07) { r = 176; g = 154; b = 132; }
+          const x = col * bw + off + gap * 0.5;
+          const y = row * bh + gap * 0.5;
+          const w = bw - gap, h = bh - gap;
+          ctx.fillStyle = `rgb(${r | 0},${g | 0},${b | 0})`;
+          ctx.fillRect(x, y, w, h);
+          ctx.fillStyle = "rgba(255,226,196,0.2)";
+          ctx.fillRect(x, y, w, Math.max(2, h * 0.14));
+          ctx.fillStyle = "rgba(48,18,12,0.32)";
+          ctx.fillRect(x, y + h * 0.78, w, h * 0.22);
+          ctx.fillStyle = "rgba(255,220,190,0.16)";
+          for (let k = 0; k < 3; k++) {
+            const sx = x + hash01(row * 40 + col * 13 + k) * w;
+            const sy = y + hash01(k * 9 + row + col * 4) * h;
+            ctx.fillRect(sx, sy, 2, 2);
+          }
+          if (n > 0.9) {
+            ctx.fillStyle = "rgba(42,22,16,0.72)";
+            ctx.beginPath();
+            ctx.moveTo(x + w * 0.68, y + 1);
+            ctx.lineTo(x + w - 1, y + 1);
+            ctx.lineTo(x + w - 1, y + h * 0.36);
+            ctx.closePath();
+            ctx.fill();
+          }
         }
       }
-    });
-
-    const brickHalfTex = makeDrawTexture(128, (ctx, s) => {
-      ctx.fillStyle = "#5a4a3c";
-      ctx.fillRect(0, 0, s, s);
-      for (let i = 0; i < 18; i++) {
-        const n = rndHash(i * 3.7);
-        const x = n * s, y = rndHash(i * 8.1) * s;
-        const w = 18 + rndHash(i) * 28, h = 10 + rndHash(i + 2) * 16;
-        ctx.fillStyle = `rgb(${140 + n * 40|0},${70 + n * 20|0},${45|0})`;
-        ctx.fillRect(x, y, w, h);
-      }
-      ctx.fillStyle = "rgba(40,28,20,0.35)";
-      ctx.beginPath();
-      ctx.moveTo(s * 0.55, 0);
-      ctx.lineTo(s, 0);
-      ctx.lineTo(s, s * 0.45);
-      ctx.closePath();
-      ctx.fill();
-    });
-
-    const steelTex = makeDrawTexture(128, (ctx, s) => {
-      const grd = ctx.createLinearGradient(0, 0, s, s);
-      grd.addColorStop(0, "#c8d0dc");
-      grd.addColorStop(0.5, "#9aa6b4");
-      grd.addColorStop(1, "#7a8694");
-      ctx.fillStyle = grd;
-      ctx.fillRect(0, 0, s, s);
-      // 2×2 面板缝
-      ctx.strokeStyle = "#5a6470";
-      ctx.lineWidth = 3;
-      ctx.strokeRect(4, 4, s / 2 - 6, s / 2 - 6);
-      ctx.strokeRect(s / 2 + 2, 4, s / 2 - 6, s / 2 - 6);
-      ctx.strokeRect(4, s / 2 + 2, s / 2 - 6, s / 2 - 6);
-      ctx.strokeRect(s / 2 + 2, s / 2 + 2, s / 2 - 6, s / 2 - 6);
-      ctx.strokeStyle = "#3a4250";
-      ctx.lineWidth = 5;
-      ctx.beginPath();
-      ctx.moveTo(s / 2, 2); ctx.lineTo(s / 2, s - 2);
-      ctx.moveTo(2, s / 2); ctx.lineTo(s - 2, s / 2);
-      ctx.stroke();
-      // 铆钉
-      const rivets = [[16, 16], [s / 2 - 16, 16], [s / 2 + 16, 16], [s - 16, 16],
-        [16, s / 2 - 16], [s - 16, s / 2 - 16], [16, s / 2 + 16], [s - 16, s / 2 + 16],
-        [16, s - 16], [s / 2 - 16, s - 16], [s / 2 + 16, s - 16], [s - 16, s - 16]];
-      for (const [x, y] of rivets) {
-        ctx.fillStyle = "#2a3038";
-        ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = "#8a949e";
-        ctx.beginPath(); ctx.arc(x - 1, y - 1, 2, 0, Math.PI * 2); ctx.fill();
-      }
-    });
-
-    const waterTex = makeDrawTexture(128, (ctx, s) => {
-      const grd = ctx.createRadialGradient(s * 0.35, s * 0.3, 8, s * 0.5, s * 0.5, s * 0.7);
-      grd.addColorStop(0, "#5a9ecc");
-      grd.addColorStop(0.45, "#2a6aaa");
-      grd.addColorStop(1, "#143a5c");
-      ctx.fillStyle = grd;
-      ctx.fillRect(0, 0, s, s);
-      ctx.strokeStyle = "rgba(200,230,255,0.35)";
-      ctx.lineWidth = 2;
-      for (let i = 0; i < 5; i++) {
-        const y = 20 + i * 22 + Math.sin(i) * 4;
+      if (broken) {
+        ctx.fillStyle = "rgba(28,18,14,0.82)";
         ctx.beginPath();
-        ctx.moveTo(0, y);
-        for (let x = 0; x <= s; x += 8) {
-          ctx.lineTo(x, y + Math.sin(x * 0.08 + i) * 5);
+        ctx.moveTo(s * 0.48, 0);
+        ctx.lineTo(s, 0);
+        ctx.lineTo(s, s * 0.55);
+        ctx.lineTo(s * 0.62, s * 0.22);
+        ctx.closePath();
+        ctx.fill();
+        for (let i = 0; i < 16; i++) {
+          const n = hash01(i * 5.1);
+          ctx.fillStyle = `rgb(${120 + n * 40 | 0},${62 + n * 20 | 0},40)`;
+          ctx.fillRect(hash01(i * 2.2) * s, hash01(i * 8.4) * s, 10 + n * 18, 7 + n * 10);
         }
-        ctx.stroke();
       }
-      ctx.fillStyle = "rgba(220,240,255,0.2)";
-      ctx.fillRect(8, 8, s - 16, 6);
-    });
+    }
+    const brickTex = makeDrawTexture(TEX, (ctx, s) => paintBricks(ctx, s, false));
+    const brickNormal = makeNormalMap(TEX, brickHeight, 3.2, false);
+    const brickHalfTex = makeDrawTexture(TEX, (ctx, s) => paintBricks(ctx, s, true));
+    function brickHalfHeight(x, y, s) {
+      if (x > s * 0.5 && y < s * 0.5 && (x / s - 0.48) * 0.9 + y / s < 0.62) return 0.08;
+      return brickHeight(x, y, s) * 0.85;
+    }
+    const brickHalfNormal = makeNormalMap(TEX, brickHalfHeight, 3.2, false);
 
-    const grassTex = makeDrawTexture(128, (ctx, s) => {
-      ctx.clearRect(0, 0, s, s);
-      ctx.fillStyle = "#3a3428";
+    function steelSeam(px, py) {
+      return Math.min(px, 1 - px, Math.abs(px - 0.5), py, 1 - py, Math.abs(py - 0.5));
+    }
+    const STEEL_RIVET = [0.12, 0.38, 0.62, 0.88];
+    function steelHeight(x, y, s) {
+      const px = x / s, py = y / s;
+      const seam = steelSeam(px, py);
+      let h = 0.74;
+      if (seam < 0.016) h = 0.1;
+      else if (seam < 0.055) h = 0.1 + ((seam - 0.016) / 0.039) * 0.64;
+      for (let a = 0; a < STEEL_RIVET.length; a++) {
+        for (let b = 0; b < STEEL_RIVET.length; b++) {
+          const dx = px - STEEL_RIVET[a], dy = py - STEEL_RIVET[b];
+          const d = Math.sqrt(dx * dx + dy * dy);
+          if (d < 0.026) h = Math.max(h, 0.96 - d / 0.026 * 0.18);
+          if (d < 0.008) h = 0.35;
+        }
+      }
+      return h + (hash01(x * 0.2 + y) - 0.5) * 0.02;
+    }
+    const steelTex = makeDataTexture(TEX, (x, y, s) => {
+      const brush = 0.5 + 0.5 * Math.sin(y * 0.72 + Math.sin(x * 0.11) * 2.2);
+      const n = hash01(x * 0.37 + y * 1.91);
+      let v = 112 + brush * 36 + n * 10;
+      const seam = steelSeam(x / s, y / s);
+      if (seam < 0.02) v = 42;
+      else if (seam < 0.05) v = 58 + ((seam - 0.02) / 0.03) * 70;
+      else if (seam < 0.055) v += 22;
+      const px = x / s, py = y / s;
+      for (let a = 0; a < STEEL_RIVET.length; a++) {
+        for (let b = 0; b < STEEL_RIVET.length; b++) {
+          const dx = px - STEEL_RIVET[a], dy = py - STEEL_RIVET[b];
+          const d = Math.sqrt(dx * dx + dy * dy);
+          if (d < 0.01) v = 210 + (1 - d / 0.01) * 30;
+          else if (d < 0.024) v = v * 0.75 + 150 * 0.25;
+        }
+      }
+      const scratch = Math.abs((py - 0.22) - (px - 0.12) * 0.22);
+      if (scratch < 0.004 && px > 0.12 && px < 0.78) v += 28;
+      return [clampByte(v * 0.9), clampByte(v * 0.95), clampByte(v)];
+    }, true, false);
+    const steelNormal = makeNormalMap(TEX, steelHeight, 2.6, false);
+
+    function waterWave(u, v) {
+      const w1 = Math.sin((u * 4 + v) * Math.PI * 2);
+      const w2 = Math.sin((u * -2 + v * 5) * Math.PI * 2 + 1.2);
+      const w3 = Math.sin((u * 7 - v * 3) * Math.PI * 2);
+      return w1 * 0.5 + w2 * 0.32 + w3 * 0.18;
+    }
+    const waterTex = makeDataTexture(TEX, (x, y, s) => {
+      const u = x / s, v = y / s;
+      const w = waterWave(u, v);
+      const ca = Math.pow(Math.max(0, Math.sin((u * 6 + v * 2) * Math.PI * 2) * Math.sin((-u + v * 8) * Math.PI * 2)), 2);
+      const foam = Math.max(0, 0.55 - Math.abs(w)) * (hash01(x * 0.7 + y) > 0.72 ? 1 : 0);
+      const t = w * 0.5 + 0.5;
+      return [
+        clampByte(18 + t * 36 + ca * 90 + foam * 80),
+        clampByte(78 + t * 58 + ca * 80 + foam * 70),
+        clampByte(128 + t * 48 + ca * 60 + foam * 40),
+      ];
+    }, true, true);
+    const waterNormal = makeNormalMap(TEX, (x, y, s) => 0.5 + waterWave(x / s, y / s) * 0.5, 2.2, true);
+    waterNormal.offset = waterTex.offset;
+
+    function grassHeight(x, y, s) {
+      return 0.35 + fbm((x / s) * 3, (y / s) * 3, 3) * 0.4;
+    }
+    const grassTex = makeDrawTexture(TEX, (ctx, s) => {
+      ctx.fillStyle = "#2a3824";
       ctx.fillRect(0, 0, s, s);
-      ctx.fillStyle = "#2d5a32";
-      ctx.fillRect(8, 8, s - 16, s - 16);
-      for (let i = 0; i < 70; i++) {
-        const n = rndHash(i * 1.7);
+      for (let i = 0; i < 26; i++) {
+        const n = hash01(i * 2.3);
+        ctx.fillStyle = n > 0.5 ? "#245a30" : "#1c4424";
+        ctx.beginPath();
+        ctx.ellipse(
+          hash01(i * 4.1) * s, hash01(i * 7.7) * s,
+          18 + n * 28, 12 + n * 16, n * 3, 0, Math.PI * 2
+        );
+        ctx.fill();
+      }
+      for (let i = 0; i < 150; i++) {
+        const n = hash01(i * 1.7);
         const x = n * s;
-        const y = rndHash(i * 4.3) * s;
-        const h = 10 + rndHash(i + 5) * 22;
-        ctx.strokeStyle = i % 3 ? "#3a8a45" : "#2d6e36";
-        ctx.lineWidth = 1.5 + rndHash(i + 1);
+        const y = hash01(i * 4.3) * s;
+        const h = 12 + hash01(i + 5) * 28;
+        const lean = (hash01(i + 9) - 0.5) * 14;
+        ctx.strokeStyle = i % 5 === 0 ? "#8fbe55" : i % 3 ? "#3e9a46" : "#2c6e34";
+        ctx.lineWidth = 1.2 + hash01(i + 1) * 1.6;
         ctx.beginPath();
         ctx.moveTo(x, y);
-        ctx.quadraticCurveTo(x + (rndHash(i + 2) - 0.5) * 10, y - h * 0.5, x + (rndHash(i + 3) - 0.5) * 6, y - h);
+        ctx.quadraticCurveTo(x + lean, y - h * 0.55, x + lean * 0.6, y - h);
         ctx.stroke();
       }
-      for (let i = 0; i < 8; i++) {
-        const n = rndHash(i * 11);
-        ctx.fillStyle = i % 2 ? "#4a9a50" : "#2a6e34";
+      for (let i = 0; i < 10; i++) {
+        const x = 20 + hash01(i * 6) * (s - 40);
+        const y = 20 + hash01(i * 3.3) * (s - 40);
+        ctx.fillStyle = i % 2 ? "#d2e06a" : "#e8d070";
         ctx.beginPath();
-        ctx.ellipse(20 + n * (s - 40), 20 + rndHash(i * 7) * (s - 40), 14 + n * 10, 10 + n * 8, n * 3, 0, Math.PI * 2);
+        ctx.arc(x, y, 2.2, 0, Math.PI * 2);
         ctx.fill();
       }
     });
-    grassTex.premultiplyAlpha = false;
+    const grassNormal = makeNormalMap(TEX, grassHeight, 1.6, false);
 
-    const iceTex = makeDrawTexture(128, (ctx, s) => {
-      const grd = ctx.createLinearGradient(0, 0, s, s);
-      grd.addColorStop(0, "#e8f4fc");
-      grd.addColorStop(0.5, "#b8d4e8");
-      grd.addColorStop(1, "#8ab0c8");
-      ctx.fillStyle = grd;
-      ctx.fillRect(0, 0, s, s);
-      ctx.strokeStyle = "rgba(80,110,140,0.55)";
-      ctx.lineWidth = 2;
+    // 立起来的草叶：俯视斜角下挡住车体的灌丛轮廓
+    const grassTuftTex = makeDrawTexture(TEX, (ctx, s) => {
+      ctx.clearRect(0, 0, s, s);
+      ctx.fillStyle = "rgba(24,70,32,0.92)";
       ctx.beginPath();
-      ctx.moveTo(10, 40); ctx.lineTo(70, 55); ctx.lineTo(110, 30);
-      ctx.moveTo(30, 90); ctx.lineTo(80, 70); ctx.lineTo(120, 100);
-      ctx.moveTo(20, 20); ctx.lineTo(50, 80);
-      ctx.stroke();
-      ctx.fillStyle = "rgba(255,255,255,0.35)";
-      ctx.fillRect(12, 12, 40, 14);
-      ctx.fillRect(70, 80, 35, 12);
+      ctx.ellipse(s * 0.5, s * 0.82, s * 0.28, s * 0.1, 0, 0, Math.PI * 2);
+      ctx.fill();
+      for (let i = 0; i < 28; i++) {
+        const n = hash01(i * 2.3);
+        const x = 16 + (i + n) * ((s - 32) / 28);
+        const h = s * (0.42 + hash01(i + 4) * 0.5);
+        const lean = (hash01(i + 9) - 0.5) * 26;
+        const grd = ctx.createLinearGradient(x, s, x + lean, s - h);
+        grd.addColorStop(0, "#1e5228");
+        grd.addColorStop(0.55, i % 3 ? "#3f9a48" : "#2f7a38");
+        grd.addColorStop(1, i % 4 === 0 ? "#c6d86a" : "#7ec45a");
+        ctx.strokeStyle = grd;
+        ctx.lineWidth = 2.2 + hash01(i + 2) * 3.2;
+        ctx.beginPath();
+        ctx.moveTo(x, s - 4);
+        ctx.quadraticCurveTo(x + lean * 0.45, s - h * 0.5, x + lean, s - h);
+        ctx.stroke();
+      }
     });
 
-    // ---- 地面：写实泥土战场 ----
+    function iceHeight(x, y, s) {
+      let h = 0.72 + (hash01(x * 0.31 + y * 0.17) - 0.5) * 0.06;
+      const u = x / s, v = y / s;
+      const crack = Math.abs(Math.sin((u * 3 + v * 5) * Math.PI) * Math.sin((u * 7 - v * 2) * Math.PI));
+      if (crack < 0.08) h -= (0.08 - crack) * 3.2;
+      if (hash01(Math.floor(x / 9) * 3 + Math.floor(y / 9)) > 0.93) h += 0.12;
+      return Math.max(0.05, Math.min(1, h));
+    }
+    const iceTex = makeDataTexture(TEX, (x, y, s) => {
+      const u = x / s, v = y / s;
+      const n = fbm(u * 3, v * 3, 3);
+      let r = 214 + n * 28, g = 230 + n * 18, b = 242 + n * 10;
+      const crack = Math.abs(Math.sin((u * 3 + v * 5) * Math.PI) * Math.sin((u * 7 - v * 2) * Math.PI));
+      if (crack < 0.07) {
+        const k = 1 - crack / 0.07;
+        r -= 70 * k; g -= 40 * k; b -= 10 * k;
+      }
+      const spark = hash01(x * 0.77 + y * 1.3);
+      if (spark > 0.96) { r = 255; g = 255; b = 255; }
+      return [clampByte(r), clampByte(g), clampByte(b)];
+    }, true, false);
+    const iceNormal = makeNormalMap(TEX, iceHeight, 2.4, false);
+
+    // 外围道具：木箱 / 油桶 / 沙袋 / 混凝土，共用贴图，不增加绘制次数
+    const woodTex = makeDrawTexture(128, (ctx, s) => {
+      ctx.fillStyle = "#5a3a22";
+      ctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 4; i++) {
+        const y = (i * s) / 4;
+        const n = hash01(i * 4.2);
+        ctx.fillStyle = `rgb(${108 + n * 42 | 0},${64 + n * 28 | 0},${32 + n * 14 | 0})`;
+        ctx.fillRect(3, y + 3, s - 6, s / 4 - 6);
+        ctx.strokeStyle = "rgba(48,26,12,0.35)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let k = 0; k < 3; k++) {
+          const gy = y + 8 + k * 8;
+          ctx.moveTo(6, gy);
+          ctx.bezierCurveTo(s * 0.35, gy + n * 6, s * 0.65, gy - 4, s - 6, gy + 2);
+        }
+        ctx.stroke();
+      }
+      ctx.fillStyle = "#8d949e";
+      ctx.fillRect(0, s * 0.16, s, s * 0.07);
+      ctx.fillRect(0, s * 0.74, s, s * 0.07);
+      ctx.fillStyle = "#2c3138";
+      for (const px of [0.22, 0.5, 0.78]) {
+        ctx.beginPath(); ctx.arc(px * s, s * 0.195, 3, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(px * s, s * 0.775, 3, 0, Math.PI * 2); ctx.fill();
+      }
+    });
+    const barrelTex = makeDrawTexture(128, (ctx, s) => {
+      const g = ctx.createLinearGradient(0, 0, s, 0);
+      g.addColorStop(0, "#243028");
+      g.addColorStop(0.35, "#4e6a48");
+      g.addColorStop(0.7, "#2e4634");
+      g.addColorStop(1, "#1c2820");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, s, s);
+      ctx.fillStyle = "#1a1e18";
+      ctx.fillRect(0, s * 0.18, s, s * 0.06);
+      ctx.fillRect(0, s * 0.72, s, s * 0.06);
+      ctx.fillStyle = "rgba(210,200,140,0.85)";
+      ctx.fillRect(s * 0.62, s * 0.38, s * 0.22, s * 0.16);
+      ctx.strokeStyle = "rgba(0,0,0,0.35)";
+      ctx.strokeRect(s * 0.62, s * 0.38, s * 0.22, s * 0.16);
+    });
+    const sandTex = makeDataTexture(128, (x, y, s) => {
+      const n = fbm((x / s) * 4, (y / s) * 4, 4);
+      const weave = 0.5 + 0.5 * Math.sin(x * 0.9) * Math.sin(y * 0.9);
+      let r = 150 + n * 40 + weave * 18;
+      let g = 128 + n * 30 + weave * 12;
+      let b = 86 + n * 18;
+      const edge = Math.min(x, y, s - 1 - x, s - 1 - y) / s;
+      if (edge < 0.08) { r *= 0.75; g *= 0.75; b *= 0.75; }
+      return [clampByte(r), clampByte(g), clampByte(b)];
+    }, true, false);
+    const concreteTex = makeDataTexture(128, (x, y, s) => {
+      const n = fbm((x / s) * 5, (y / s) * 5, 5);
+      let v = 118 + n * 46 + hash01(x * 0.4 + y) * 8;
+      if (Math.abs((y / s) - 0.33) < 0.015 || Math.abs((y / s) - 0.66) < 0.015) v *= 0.72;
+      if (Math.abs((x / s) - 0.5) < 0.012) v *= 0.8;
+      return [clampByte(v), clampByte(v + 1), clampByte(v + 3)];
+    }, true, true);
+    concreteTex.repeat.set(2, 1);
+
+    const nsDirt = new THREE.Vector2(0.7, 0.7);
+    // ---- 地面：写实泥土战场（Lambert + 法线，比 Standard 便宜，碎石和车辙仍能吃光）----
+    const groundGeo = new THREE.PlaneGeometry(W + 8, H + 8);
+    groundGeo.computeTangents();
     const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(W + 8, H + 8),
-      new THREE.MeshStandardMaterial({
-        map: dirtTex,
-        color: 0xc4a574,
-        metalness: 0.04,
-        roughness: 0.97,
+      groundGeo,
+      new THREE.MeshLambertMaterial({
+        map: dirtTex, normalMap: dirtNormal, normalScale: nsDirt, color: 0xc4a574,
       })
     );
     ground.rotation.x = -Math.PI / 2;
@@ -320,13 +557,12 @@ const Scene3D = (() => {
     scene.add(ground);
 
     // 战场内圈：略深的碾压黄土，与外围区分
+    const padGeo = new THREE.PlaneGeometry(W + 0.2, H + 0.2);
+    padGeo.computeTangents();
     const pad = new THREE.Mesh(
-      new THREE.PlaneGeometry(W + 0.2, H + 0.2),
-      new THREE.MeshStandardMaterial({
-        map: dirtTex,
-        color: 0x8b6a42,
-        metalness: 0.03,
-        roughness: 0.98,
+      padGeo,
+      new THREE.MeshLambertMaterial({
+        map: dirtTex, normalMap: dirtNormal, normalScale: nsDirt, color: 0x8b6a42,
       })
     );
     pad.rotation.x = -Math.PI / 2;
@@ -341,42 +577,64 @@ const Scene3D = (() => {
     grid.material.transparent = true;
     scene.add(grid);
 
-    // ---- 外围装饰：沙袋 / 油桶 / 灯柱 ----
+    const _m = new THREE.Matrix4();
+    const _rx = new THREE.Matrix4();
+    const _p = new THREE.Vector3();
+    const _q = new THREE.Quaternion();
+    const _e = new THREE.Euler();
+    const _s = new THREE.Vector3();
+
+    // ---- 外围装饰：同类道具走实例化，不投影（阴影留给砖和钢）----
     const props = new THREE.Group();
     scene.add(props);
-    const crateMat = new THREE.MeshStandardMaterial({ color: 0x6b4a2a, metalness: 0.2, roughness: 0.8 });
-    const barrelMat = new THREE.MeshStandardMaterial({ color: 0x3d5a3a, metalness: 0.55, roughness: 0.4 });
-    const concreteMat = new THREE.MeshStandardMaterial({ color: 0x5a5e66, metalness: 0.15, roughness: 0.9 });
+    const crateMat = new THREE.MeshLambertMaterial({ map: woodTex });
+    const barrelMat = new THREE.MeshLambertMaterial({ map: barrelTex });
+    const concreteMat = new THREE.MeshLambertMaterial({ map: concreteTex });
+    const sandMat = new THREE.MeshLambertMaterial({ map: sandTex });
+    const scrapMat = new THREE.MeshPhongMaterial({
+      map: steelTex, color: 0x9aa4ae, shininess: 40, specular: new THREE.Color(0x666666),
+    });
+    const wallMat = new THREE.MeshLambertMaterial({ map: concreteTex });
+
+    function makePropLayer(geo, mat, cap) {
+      const mesh = new THREE.InstancedMesh(geo, mat, cap);
+      mesh.count = 0;
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      mesh.matrixAutoUpdate = false;
+      props.add(mesh);
+      return mesh;
+    }
+    const crateLayer = makePropLayer(new THREE.BoxGeometry(1, 1, 1), crateMat, 16);
+    const barrelLayer = makePropLayer(new THREE.CylinderGeometry(0.28, 0.3, 0.7, 8), barrelMat, 16);
+    const sandLayer = makePropLayer(
+      THREE.CapsuleGeometry ? new THREE.CapsuleGeometry(0.14, 0.35, 3, 6) : new THREE.BoxGeometry(0.55, 0.22, 0.28),
+      sandMat, 32
+    );
 
     function placeCrate(x, z, s) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), crateMat);
-      m.position.set(x, s / 2, z);
-      m.rotation.y = Math.random() * 0.5;
-      m.userData.propShadow = true;
-      m.castShadow = qs.propCastShadow;
-      m.receiveShadow = true;
-      props.add(m);
+      const i = crateLayer.count++;
+      _q.setFromEuler(_e.set(0, Math.random() * 0.5, 0));
+      _m.compose(_p.set(x, s / 2, z), _q, _s.set(s, s, s));
+      crateLayer.setMatrixAt(i, _m);
     }
     function placeBarrel(x, z) {
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.3, 0.7, 10), barrelMat);
-      m.position.set(x, 0.35, z);
-      m.userData.propShadow = true;
-      m.castShadow = qs.propCastShadow;
-      props.add(m);
+      const i = barrelLayer.count++;
+      _q.setFromEuler(_e.set(0, Math.random() * Math.PI, 0));
+      _m.compose(_p.set(x, 0.35, z), _q, _s.set(1, 1, 1));
+      barrelLayer.setMatrixAt(i, _m);
     }
     function placeLamp(x, z) {
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 2.4, 6), concreteMat);
       pole.position.set(x, 1.2, z);
+      pole.castShadow = false;
       const head = new THREE.Mesh(
         new THREE.BoxGeometry(0.35, 0.12, 0.35),
-        new THREE.MeshStandardMaterial({ color: 0xffd090, emissive: 0xffaa55, emissiveIntensity: 0.6 })
+        new THREE.MeshLambertMaterial({ color: 0xffd090, emissive: 0xffaa55, emissiveIntensity: 1.1 })
       );
       head.position.set(x, 2.45, z);
-      const glow = new THREE.PointLight(0xffc070, 0.55, 8, 2);
-      glow.position.set(x, 2.3, z);
-      glow.visible = qs.lampLights;
-      lampGlows.push(glow);
-      props.add(pole, head, glow);
+      props.add(pole, head);
     }
 
     // 四角与边缘点缀
@@ -395,16 +653,11 @@ const Scene3D = (() => {
     placeLamp(W + 2.2, H + 2.2);
 
     // 沙袋堆
-    const sandMat = new THREE.MeshStandardMaterial({ color: 0x8a7a55, roughness: 0.92, metalness: 0.05 });
     function placeSandbag(x, z, rot) {
-      const bag = new THREE.Mesh(new THREE.CapsuleGeometry
-        ? new THREE.CapsuleGeometry(0.14, 0.35, 4, 8)
-        : new THREE.BoxGeometry(0.55, 0.22, 0.28), sandMat);
-      bag.position.set(x, 0.14, z);
-      bag.rotation.y = rot || 0;
-      bag.userData.propShadow = true;
-      bag.castShadow = qs.propCastShadow;
-      props.add(bag);
+      const i = sandLayer.count++;
+      _q.setFromEuler(_e.set(0, rot || 0, 0));
+      _m.compose(_p.set(x, 0.16, z), _q, _s.set(1, 1, 1));
+      sandLayer.setMatrixAt(i, _m);
     }
     for (let i = 0; i < 6; i++) {
       placeSandbag(-1.2, 3 + i * 3.2, 0.2);
@@ -413,23 +666,19 @@ const Scene3D = (() => {
       placeSandbag(2 + i * 3.5, H + 1.3, Math.PI / 2);
     }
 
-    // 废墟钢板 / 路障
-    const scrapMat = new THREE.MeshStandardMaterial({ color: 0x4a5058, metalness: 0.7, roughness: 0.45 });
+    // 废墟钢板 / 路障（数量少，单独网格即可，不进阴影贴图）
     for (const [x, z, ry] of [[-2.5, H / 3, 0.4], [W + 2.5, (H * 2) / 3, -0.3], [W / 3, -2.6, 0.8]]) {
       const scrap = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.08, 0.7), scrapMat);
       scrap.position.set(x, 0.2, z);
       scrap.rotation.set(0.3, ry, 0.15);
-      scrap.userData.propShadow = true;
-      scrap.castShadow = qs.propCastShadow;
+      scrap.castShadow = false;
       props.add(scrap);
     }
 
-    // 外墙矮墙
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0x6e6e6e, metalness: 0.25, roughness: 0.7 });
     function rimWall(x, z, sx, sz) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(sx, 0.55, sz), wallMat);
       m.position.set(x, 0.28, z);
-      m.castShadow = true;
+      m.castShadow = false;
       m.receiveShadow = true;
       props.add(m);
     }
@@ -437,194 +686,249 @@ const Scene3D = (() => {
     rimWall(W / 2, H + 1.8, W + 2, 0.4);
     rimWall(-1.8, H / 2, 0.4, H + 2);
     rimWall(W + 1.8, H / 2, 0.4, H + 2);
+    crateLayer.instanceMatrix.needsUpdate = true;
+    barrelLayer.instanceMatrix.needsUpdate = true;
+    sandLayer.instanceMatrix.needsUpdate = true;
 
-    // ---- 地形：贴图方块（每格 1～2 Mesh，细节烤进纹理）----
+    // ---- 地形：每种格子一层 InstancedMesh，细节烘焙在贴图和法线里 ----
     const terrainRoot = new THREE.Group();
     scene.add(terrainRoot);
-    const tileMeshes = Array.from({ length: H }, () => Array(W).fill(null));
-    const waterList = []; // { x, y, surf }
+    const tileSlots = Array.from({ length: H }, () => Array(W).fill(null));
+    const waterList = []; // { x, y }
+    const grassByKey = new Map();
+    let rustledPrev = new Set();
+    const rustleKeys = new Set();
+    const MAX_TILES = W * H;
 
-    function markShared(geo) {
-      geo.userData.shared = true;
-      return geo;
+    function makeLayer(geo, mat, cast, order, receive) {
+      if (mat.normalMap) geo.computeTangents();
+      const mesh = new THREE.InstancedMesh(geo, mat, MAX_TILES);
+      mesh.count = 0;
+      mesh.castShadow = !!cast && !!qs.shadows && !!qs.terrainCastShadow;
+      mesh.receiveShadow = receive !== false;
+      mesh.frustumCulled = false;
+      mesh.matrixAutoUpdate = false;
+      mesh.renderOrder = order || 0;
+      mesh.userData.recs = [];
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      terrainRoot.add(mesh);
+      return mesh;
     }
-    const GEO = {
-      brick: markShared(new THREE.BoxGeometry(0.94, 0.5, 0.94)),
-      brickHalf: markShared(new THREE.BoxGeometry(0.94, 0.26, 0.94)),
-      steel: markShared(new THREE.BoxGeometry(0.94, 0.64, 0.94)),
-      flat: markShared(new THREE.BoxGeometry(0.96, 0.08, 0.96)),
-      grassBase: markShared(new THREE.BoxGeometry(0.92, 0.05, 0.92)),
-      grassTop: markShared(new THREE.PlaneGeometry(0.92, 0.92)),
-      waterSurf: markShared(new THREE.PlaneGeometry(0.9, 0.9)),
+
+    const nsBrick = new THREE.Vector2(1.15, 1.15);
+    const nsSteel = new THREE.Vector2(0.9, 0.9);
+    const nsGrass = new THREE.Vector2(0.45, 0.45);
+    const nsIce = new THREE.Vector2(0.75, 0.75);
+    const tuftMat = new THREE.MeshLambertMaterial({
+      map: grassTuftTex, alphaTest: 0.35, side: THREE.DoubleSide,
+    });
+    const layers = {
+      brick: makeLayer(new THREE.BoxGeometry(0.94, 0.5, 0.94), new THREE.MeshLambertMaterial({
+        map: brickTex, normalMap: brickNormal, normalScale: nsBrick,
+      }), true, 0),
+      brickHalf: makeLayer(new THREE.BoxGeometry(0.94, 0.26, 0.94), new THREE.MeshLambertMaterial({
+        map: brickHalfTex, normalMap: brickHalfNormal, normalScale: nsBrick,
+      }), true, 0),
+      steel: makeLayer(new THREE.BoxGeometry(0.94, 0.64, 0.94), new THREE.MeshPhongMaterial({
+        map: steelTex, normalMap: steelNormal, normalScale: nsSteel,
+        shininess: 36, specular: new THREE.Color(0x8a9098),
+      }), true, 0),
+      waterDeep: makeLayer(new THREE.BoxGeometry(0.96, 0.08, 0.96), new THREE.MeshLambertMaterial({
+        color: 0x0e3354,
+      }), false, 0),
+      water: makeLayer(new THREE.PlaneGeometry(0.96, 0.96), new THREE.MeshPhongMaterial({
+        map: waterTex, normalMap: waterNormal, normalScale: new THREE.Vector2(0.55, 0.55),
+        shininess: 110, specular: new THREE.Color(0xc5e6ff),
+        transparent: true, opacity: 0.9, depthWrite: false,
+      }), false, 2),
+      grassBase: makeLayer(new THREE.BoxGeometry(0.92, 0.05, 0.92), new THREE.MeshLambertMaterial({
+        color: 0x2a3824,
+      }), false, 0),
+      grassTop: makeLayer(new THREE.PlaneGeometry(0.96, 0.96), new THREE.MeshLambertMaterial({
+        map: grassTex, normalMap: grassNormal, normalScale: nsGrass,
+      }), false, 0),
+      grassTuftA: makeLayer(new THREE.PlaneGeometry(0.86, 0.78), tuftMat, false, 1, false),
+      grassTuftB: makeLayer(new THREE.PlaneGeometry(0.86, 0.78), tuftMat, false, 1, false),
+      ice: makeLayer(new THREE.BoxGeometry(0.96, 0.08, 0.96), new THREE.MeshPhongMaterial({
+        map: iceTex, normalMap: iceNormal, normalScale: nsIce,
+        shininess: 96, specular: new THREE.Color(0xf4fbff),
+        transparent: true, opacity: 0.92,
+      }), false, 1),
     };
+    const layerList = [];
+    for (const key in layers) layerList.push(layers[key]);
 
-    const tileMats = {
-      brick: new THREE.MeshStandardMaterial({
-        map: brickTex, color: 0xffffff, roughness: 0.86, metalness: 0.06,
-      }),
-      brickHalf: new THREE.MeshStandardMaterial({
-        map: brickHalfTex, color: 0xffffff, roughness: 0.9, metalness: 0.04,
-      }),
-      steel: new THREE.MeshStandardMaterial({
-        map: steelTex, color: 0xffffff, roughness: 0.34, metalness: 0.86,
-      }),
-      water: new THREE.MeshStandardMaterial({
-        map: waterTex, color: 0xffffff, roughness: 0.12, metalness: 0.45,
-        transparent: true, opacity: 0.88,
-      }),
-      waterDeep: new THREE.MeshStandardMaterial({
-        color: 0x143a5c, roughness: 0.5, metalness: 0.2,
-      }),
-      grassBase: new THREE.MeshStandardMaterial({
-        color: 0x3a3428, roughness: 0.95, metalness: 0.04,
-      }),
-      grassTop: new THREE.MeshStandardMaterial({
-        map: grassTex, color: 0xffffff, roughness: 0.85, metalness: 0.03,
-        transparent: true, alphaTest: 0.15, depthWrite: true,
-      }),
-      ice: new THREE.MeshStandardMaterial({
-        map: iceTex, color: 0xffffff, roughness: 0.18, metalness: 0.35,
-        transparent: true, opacity: 0.9,
-      }),
-    };
-
-    function disposeTileObj(obj) {
-      obj.traverse((o) => {
-        if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose();
-      });
+    function writePart(rec, lift) {
+      _m.makeRotationY(rec.yaw || 0);
+      if (rec.rotX) {
+        _rx.makeRotationX(rec.rotX);
+        _m.multiply(_rx);
+      }
+      _m.setPosition(rec.x + 0.5, rec.worldY + (lift || 0), rec.y + 0.5);
+      rec.layer.setMatrixAt(rec.index, _m);
     }
 
-    function makeSolidTile(geo, mat, height) {
-      const m = new THREE.Mesh(geo, mat);
-      m.position.y = height / 2;
-      m.castShadow = !!qs.terrainCastShadow;
-      m.receiveShadow = true;
-      m.matrixAutoUpdate = false;
-      m.updateMatrix();
-      return m;
+    function addPart(layer, x, y, worldY, rotX, yaw) {
+      const index = layer.count;
+      if (index >= MAX_TILES) return null;
+      const rec = { layer, index, x, y, worldY, rotX: rotX || 0, yaw: yaw || 0 };
+      layer.userData.recs[index] = rec;
+      layer.count = index + 1;
+      writePart(rec, 0);
+      layer.instanceMatrix.needsUpdate = true;
+      return rec;
     }
 
-    function makeBrickTile(half) {
-      const g = new THREE.Group();
-      const body = makeSolidTile(
-        half ? GEO.brickHalf : GEO.brick,
-        half ? tileMats.brickHalf : tileMats.brick,
-        half ? 0.26 : 0.5
-      );
-      g.add(body);
-      g.userData.baseY = 0;
-      g.matrixAutoUpdate = false;
-      return g;
+    function removePart(rec) {
+      if (!rec) return;
+      const layer = rec.layer;
+      const i = rec.index;
+      const last = layer.count - 1;
+      if (i < 0 || i > last) return;
+      if (i < last) {
+        const moved = layer.userData.recs[last];
+        layer.getMatrixAt(last, _m);
+        layer.setMatrixAt(i, _m);
+        moved.index = i;
+        layer.userData.recs[i] = moved;
+      }
+      layer.userData.recs[last] = undefined;
+      layer.count = last;
+      layer.instanceMatrix.needsUpdate = true;
     }
 
-    function makeSteelTile() {
-      const g = new THREE.Group();
-      g.add(makeSolidTile(GEO.steel, tileMats.steel, 0.64));
-      g.userData.baseY = 0;
-      g.matrixAutoUpdate = false;
-      return g;
+    function resetLayers() {
+      for (let i = 0; i < layerList.length; i++) {
+        layerList[i].count = 0;
+        layerList[i].userData.recs = [];
+        layerList[i].instanceMatrix.needsUpdate = true;
+      }
+      grassByKey.clear();
+      waterList.length = 0;
+      rustledPrev.clear();
+      rustleKeys.clear();
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) tileSlots[y][x] = null;
+      }
     }
 
-    function makeWaterTile() {
-      const g = new THREE.Group();
-      const deep = new THREE.Mesh(GEO.flat, tileMats.waterDeep);
-      deep.position.y = 0.04;
-      deep.receiveShadow = true;
-      deep.matrixAutoUpdate = false;
-      deep.updateMatrix();
-      g.add(deep);
-      const surf = new THREE.Mesh(GEO.waterSurf, tileMats.water);
-      surf.rotation.x = -Math.PI / 2;
-      surf.position.y = 0.09;
-      surf.name = "waterSurface";
-      g.add(surf);
-      g.userData.baseY = 0;
-      g.matrixAutoUpdate = false;
-      return g;
-    }
-
-    function makeGrassTile() {
-      const g = new THREE.Group();
-      const base = new THREE.Mesh(GEO.grassBase, tileMats.grassBase);
-      base.position.y = 0.025;
-      base.receiveShadow = true;
-      base.matrixAutoUpdate = false;
-      base.updateMatrix();
-      g.add(base);
-      const top = new THREE.Mesh(GEO.grassTop, tileMats.grassTop);
-      top.rotation.x = -Math.PI / 2;
-      top.position.y = 0.08;
-      top.receiveShadow = true;
-      top.matrixAutoUpdate = false;
-      top.updateMatrix();
-      g.add(top);
-      g.userData.baseY = 0;
-      g.matrixAutoUpdate = false;
-      return g;
-    }
-
-    function makeIceTile() {
-      const g = new THREE.Group();
-      g.add(makeSolidTile(GEO.flat, tileMats.ice, 0.08));
-      g.userData.baseY = 0;
-      g.matrixAutoUpdate = false;
-      return g;
-    }
-
-    function buildTileMesh(t) {
-      if (t === TILE.BRICK) return makeBrickTile(false);
-      if (t === TILE.BRICK_HALF) return makeBrickTile(true);
-      if (t === TILE.STEEL) return makeSteelTile();
-      if (t === TILE.WATER) return makeWaterTile();
-      if (t === TILE.GRASS) return makeGrassTile();
-      if (t === TILE.ICE) return makeIceTile();
-      return null;
-    }
-
-    function removeWaterEntry(x, y) {
-      for (let i = waterList.length - 1; i >= 0; i--) {
-        if (waterList[i].x === x && waterList[i].y === y) waterList.splice(i, 1);
+    function removeSlot(slot) {
+      for (let i = 0; i < slot.parts.length; i++) removePart(slot.parts[i]);
+      if (slot.grassKey) grassByKey.delete(slot.grassKey);
+      if (slot.water) {
+        for (let i = waterList.length - 1; i >= 0; i--) {
+          if (waterList[i].x === slot.x && waterList[i].y === slot.y) waterList.splice(i, 1);
+        }
       }
     }
 
     function setTile(x, y, t) {
-      const old = tileMeshes[y][x];
+      const old = tileSlots[y][x];
       if (old) {
-        if (old.userData.tile === TILE.WATER) removeWaterEntry(x, y);
-        terrainRoot.remove(old);
-        disposeTileObj(old);
-        tileMeshes[y][x] = null;
+        removeSlot(old);
+        tileSlots[y][x] = null;
       }
-      const mesh = buildTileMesh(t);
-      if (!mesh) return;
-      mesh.position.set(x + 0.5, 0, y + 0.5);
-      mesh.updateMatrix();
-      mesh.userData.tile = t;
-      mesh.userData.tx = x;
-      mesh.userData.ty = y;
-      terrainRoot.add(mesh);
-      tileMeshes[y][x] = mesh;
-      if (t === TILE.WATER) {
-        waterList.push({ x, y, surf: mesh.getObjectByName("waterSurface") });
+      if (!t) return;
+      const parts = [];
+      let grassKey = null;
+      let water = false;
+      if (t === TILE.BRICK) parts.push(addPart(layers.brick, x, y, 0.25, 0, 0));
+      else if (t === TILE.BRICK_HALF) parts.push(addPart(layers.brickHalf, x, y, 0.13, 0, 0));
+      else if (t === TILE.STEEL) parts.push(addPart(layers.steel, x, y, 0.32, 0, 0));
+      else if (t === TILE.WATER) {
+        parts.push(addPart(layers.waterDeep, x, y, 0.04, 0, 0));
+        parts.push(addPart(layers.water, x, y, 0.1, -Math.PI / 2, 0));
+        water = true;
+        waterList.push({ x, y });
+      } else if (t === TILE.GRASS) {
+        const yaw = hash01(x * 19.1 + y * 7.3) * Math.PI;
+        parts.push(addPart(layers.grassBase, x, y, 0.025, 0, yaw));
+        parts.push(addPart(layers.grassTop, x, y, 0.07, -Math.PI / 2, yaw));
+        parts.push(addPart(layers.grassTuftA, x, y, 0.42, 0, yaw));
+        parts.push(addPart(layers.grassTuftB, x, y, 0.42, 0, yaw + Math.PI * 0.5));
+        grassKey = x + "," + y;
+      } else if (t === TILE.ICE) parts.push(addPart(layers.ice, x, y, 0.04, 0, 0));
+      else return;
+      const slot = { x, y, t, parts, grassKey, water };
+      tileSlots[y][x] = slot;
+      if (grassKey) grassByKey.set(grassKey, slot);
+    }
+
+    const BIOMES = {
+      yard:     { ground: 0xc4a574, pad: 0x8b6a42, fog: 0xa09078, clear: 0x8a7a62, sky: [0xb8c0c6, 0x9a9080, 0x7a6a52], hemi: [0xe8e4d8, 0x6a5038] },
+      frost:    { ground: 0xc5d7e4, pad: 0x6d8798, fog: 0xd6e6f0, clear: 0xc5d6e2, sky: [0xe8f3fa, 0xc5d6e4, 0xa8becc], hemi: [0xf5fbff, 0x7a98ae] },
+      jungle:   { ground: 0x8eae62, pad: 0x3c5c2c, fog: 0x9aaa78, clear: 0x6e7c56, sky: [0xc6d2ae, 0x8a9870, 0x586848], hemi: [0xe6f2d0, 0x3c5228] },
+      canal:    { ground: 0x9a9684, pad: 0x4e5850, fog: 0x9aa6aa, clear: 0x687074, sky: [0xc6d2d6, 0x9aa8a4, 0x686860], hemi: [0xe2eeea, 0x485850] },
+      fortress: { ground: 0xb0aaa0, pad: 0x5c5854, fog: 0xb2aca2, clear: 0x7a756e, sky: [0xcac8c4, 0xa8a49c, 0x6e6a64], hemi: [0xf2eee6, 0x585048] },
+      swamp:    { ground: 0x84945a, pad: 0x3a4a28, fog: 0x8a9070, clear: 0x4a5040, sky: [0xb8c0a0, 0x7a8468, 0x4a5038], hemi: [0xd8e2c0, 0x384028] },
+      ruins:    { ground: 0xd0aa86, pad: 0x7a5438, fog: 0xc0a890, clear: 0x8a6852, sky: [0xd2c2b2, 0xb09880, 0x7a5848], hemi: [0xf2e2d2, 0x6a4030] },
+    };
+
+    function pickBiome(map) {
+      let brick = 0, steel = 0, water = 0, grass = 0, ice = 0;
+      for (let y = 1; y < H - 1; y++) {
+        for (let x = 1; x < W - 1; x++) {
+          const t = map[y][x];
+          if (t === TILE.BRICK || t === TILE.BRICK_HALF) brick++;
+          else if (t === TILE.STEEL) steel++;
+          else if (t === TILE.WATER) water++;
+          else if (t === TILE.GRASS) grass++;
+          else if (t === TILE.ICE) ice++;
+        }
       }
+      if (ice >= 36 && ice >= grass) return "frost";
+      if (water >= 24 && grass >= 24) return "swamp";
+      if (grass >= 70) return "jungle";
+      if (water >= 48) return "canal";
+      if (steel >= 40) return "fortress";
+      if (brick >= 90 && grass < 20 && water < 10) return "ruins";
+      return "yard";
+    }
+
+    function applyBiome(map) {
+      const b = BIOMES[pickBiome(map)] || BIOMES.yard;
+      ground.material.color.setHex(b.ground);
+      pad.material.color.setHex(b.pad);
+      scene.fog.color.setHex(b.fog);
+      renderer.setClearColor(b.clear, 1);
+      skyMat.uniforms.topColor.value.setHex(b.sky[0]);
+      skyMat.uniforms.midColor.value.setHex(b.sky[1]);
+      skyMat.uniforms.bottomColor.value.setHex(b.sky[2]);
+      hemi.color.setHex(b.hemi[0]);
+      hemi.groundColor.setHex(b.hemi[1]);
+    }
+
+    function applyGrassRustle() {
+      const dirty = [];
+      function liftTile(key, lift) {
+        const slot = grassByKey.get(key);
+        if (!slot) return;
+        for (let i = 0; i < slot.parts.length; i++) {
+          const rec = slot.parts[i];
+          writePart(rec, lift);
+          if (dirty.indexOf(rec.layer) < 0) dirty.push(rec.layer);
+        }
+      }
+      for (const key of rustledPrev) {
+        if (!rustleKeys.has(key)) liftTile(key, 0);
+      }
+      for (const key of rustleKeys) {
+        const comma = key.indexOf(",");
+        const x = +key.slice(0, comma), y = +key.slice(comma + 1);
+        liftTile(key, 0.045 * Math.sin(animT * 7 + x * 1.3 + y * 0.7));
+      }
+      for (let i = 0; i < dirty.length; i++) dirty[i].instanceMatrix.needsUpdate = true;
+      rustledPrev = new Set(rustleKeys);
+      rustleKeys.clear();
     }
 
     function buildTerrain(map) {
-      // 整图重建：先清空再铺，避免逐格 dispose 抖动
-      waterList.length = 0;
-      for (let y = 0; y < H; y++) {
-        for (let x = 0; x < W; x++) {
-          const old = tileMeshes[y][x];
-          if (old) {
-            terrainRoot.remove(old);
-            disposeTileObj(old);
-            tileMeshes[y][x] = null;
-          }
-        }
-      }
+      resetLayers();
       for (let y = 0; y < H; y++)
         for (let x = 0; x < W; x++)
           setTile(x, y, map[y][x]);
+      for (let i = 0; i < layerList.length; i++) layerList[i].instanceMatrix.needsUpdate = true;
+      applyBiome(map);
     }
 
     function updateTile(x, y, t) {
@@ -655,7 +959,15 @@ const Scene3D = (() => {
       let mesh = tankPool.get(key);
       const kind = t.kind === "boss" ? "boss" : t.kind;
       if (!mesh || mesh.userData.kind !== kind || mesh.userData.bossKind !== (t.bossKind || 0)) {
-        if (mesh) entityRoot.remove(mesh);
+        if (mesh) {
+          entityRoot.remove(mesh);
+          mesh.traverse((o) => {
+            if (o.isMesh && o.material && !o.material.userData.shared) {
+              if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
+              else o.material.dispose();
+            }
+          });
+        }
         mesh = Tanks3D.makeTankMesh(kind, t.bossKind || 0);
         mesh.userData.bossKind = t.bossKind || 0;
         entityRoot.add(mesh);
@@ -687,7 +999,13 @@ const Scene3D = (() => {
       activePuKeys.clear();
     }
 
+    const grassSet = new Set();
+
     function flushEntities() {
+      grassSet.clear();
+      for (let g = 0; g < pendingGrass.length; g++) {
+        grassSet.add(pendingGrass[g].x + "," + pendingGrass[g].y);
+      }
       for (let i = 0; i < pendingTanks.length; i++) {
         const ent = pendingTanks[i].ent;
         const opt = pendingTanks[i].opt || {};
@@ -695,9 +1013,15 @@ const Scene3D = (() => {
         const key = tankKey(ent);
         activeTankKeys.add(key);
         const size = ent.size || 1;
+        const gx = Math.floor(ent.cx + size / 2);
+        const gy = Math.floor(ent.cy + size / 2);
+        // 草丛隐蔽：敌军（不含 Boss）藏进草里，受击时闪一下暴露位置；草叶跟着晃
+        const inBush = grassSet.has(gx + "," + gy);
+        const hiddenBush = inBush && ent.kind !== "boss" && ent.isEnemy && ent.isEnemy() && !opt.flash;
+        if (inBush && hiddenBush) rustleKeys.add(gx + "," + gy);
         // 出生闪烁：约每 5 帧切换一次可见，对齐经典出场
         const blinkOn = ((animT * 12) | 0) % 2 === 0;
-        mesh.visible = !opt.spawn || blinkOn;
+        mesh.visible = hiddenBush ? false : (!opt.spawn || blinkOn);
         // 格坐标左上角 → 世界中心（与 map 格 [cx,cx+size) 对齐）
         mesh.position.set(ent.cx + size / 2, 0, ent.cy + size / 2);
         mesh.rotation.y = Tanks3D.yawFromDir(ent.dir);
@@ -762,7 +1086,8 @@ const Scene3D = (() => {
         } else {
           frac = ent.maxHp > 0 ? ent.hp / ent.maxHp : 1;
         }
-        if (ent.alive || (ent.dying && ent.dying > 0)) {
+        if (hiddenBush) hud.hideBar(key);
+        else if (ent.alive || (ent.dying && ent.dying > 0)) {
           hud.syncTankBar(key, mesh, frac, style);
         }
       }
@@ -875,8 +1200,13 @@ const Scene3D = (() => {
       },
       endFrame() {
         flushEntities();
+        applyGrassRustle();
         animT += 0.02;
-        // 水面贴图保持静止，避免逐格起伏/UV 滚动造成跳动感
+        // 整片水面共用一张无缝贴图，匀速滚动不会逐格跳动
+        if (waterList.length) {
+          waterTex.offset.x = (animT * 0.012) % 1;
+          waterTex.offset.y = (animT * 0.007) % 1;
+        }
         camera.position.set(
           camHome.x + shakeOff.x * 8,
           camHome.y,
