@@ -1,0 +1,118 @@
+# AGENTS.md — 炸弹人 3D Bomber3D
+
+## 项目简介
+
+用 **Three.js** 重绘的立体炸弹人：玩法与 2D 版 `bomber/` 同构（单人 / 双人
+合作、5 种敌人、9 种道具、遥控炸弹、出口门过关、200 秒限时 + 超时狂暴），固定俯视斜角 3D
+战场。**是 2D 版的独立重绘，不修改原游戏**，逻辑层与 2D 版同构、便于对照（坐标单位从
+「像素」改为「格」，1 格 = 1 世界单位）。**地图由 2D 版的 15×13 扩大为 21×15**（面积 +62%，
+石柱走奇偶线、出生点 L 形空地规则不变）。
+
+## 技术栈
+
+- **原生 HTML / CSS / JavaScript** + **Three.js r170**
+- Three.js 为**本地 IIFE 打包** `lib/three.min.js`（挂 `globalThis.THREE`），无 CDN、无 ES
+  Module CORS 问题 → `file://` 直开可用
+- npm 仅用于**重新打包 Three**（esbuild），不参与游戏运行
+- 经典 `<script>` 加载；`WebGLRenderer` 渲染 + DOM HUD
+
+## 文件结构
+
+```
+bomber3D/
+├── index.html          # UI（经典脚本，无 module）
+├── style.css           # 暗色主题样式
+├── package.json        # 仅 devDeps：three + esbuild；scripts: bundle:three / test
+├── lib/three.min.js    # 本地 Three.js r170 IIFE（file:// 可用）
+├── scripts/bundle-three.mjs  # 重新打包 Three 的入口
+├── smoke-test.js       # node smoke-test.js（WebGL 无头环境用桩替代）
+├── AGENTS.md / README.md
+└── js/
+    ├── config.js       # 全局常量（格/秒单位）/ 道具池 / 敌人表
+    ├── audio.js        # WebAudio 合成音效 + BGM（与 2D 版同曲）
+    ├── level.js        # Level 模块：地图生成 / 砖下道具 / 出口门（与 2D 版同构）
+    ├── levelmap.js     # 地图快照（Level → 数组，供渲染层拉取）
+    ├── game.js         # 主逻辑：状态机 / 双人 / 敌人 AI / 道具 / 固定时间步 → Game
+    ├── bombers3d.js    # 程序化模型（Bombers3D）
+    ├── effects3d.js    # 3D 粒子 / 震屏 / 浮字（Effects3D）
+    ├── hud3d.js        # 世界坐标投影浮字（Hud3D）
+    ├── scene.js        # Three 场景 / 地形 / Render API → window.Render / window.FX
+    └── main.js         # 启动入口 boot()
+```
+
+## 核心架构
+
+### 启动顺序（main.js `boot()`）
+
+1. 取 `#board` canvas，检查 `THREE` 是否加载（未加载显示 boot-error）
+2. `Scene3D.create(canvas, wrap)` → 内部挂 **`window.Render`**（RenderAPI）与
+   **`window.FX`** 全局
+3. `Game.init()` 启动逻辑（绑定事件 / 建图 / rAF 主循环）
+
+**关键**：`game.js` 通过全局 `Render.*` / `FX.*` 调用 3D 层，逻辑与渲染解耦，逻辑里不直接
+碰 THREE 对象。
+
+### 渲染 API（scene.js → RenderAPI）
+
+`Render.buildTerrain(map)`（实例化整层重建）、`Render.updateTile(x,y,t)`（砖被炸局部更新）、
+`Render.beginFrame(off)` / `endFrame(t)`、`Render.drawExit / drawPowerup / drawPlayerEntity /
+drawEnemyEntity / drawBombEntity / drawFlame`、`Render.drawMenuBg(t)`。
+`FX.*`：粒子（sparks/smoke/ring/debris/explosion）、震屏（shake/shakeOffset）、浮字
+（text/score/getTexts）。
+
+### 游戏循环（game.js `loop`）
+
+**固定时间步**：rAF 渲染，逻辑按 `TICK_MS = 1000/60` 累加器推进（`while (acc >= TICK_MS &&
+steps < 6)`，超限 `acc = 0` 防堆积）。与 tank3D 一致；2D 版的 dt 变步长逻辑改为按 tick 推进。
+
+### 状态机 / 玩法（与 2D 版 bomber 同构）
+
+`title → playing ⇄ paused → over / clear → 下一关`。
+
+- 坐标单位：**格**（`TILE = 1`）。玩家/敌人 `x,y` 为格坐标（左上角），渲染中心
+  `(x + 0.5, 0, y + 0.5)`；方向 0 右 1 下 2 左 3 上（DX/DY 同 2D 版），模型面朝 +Z
+- 碰撞盒内缩 `HB_INSET = 0.125` 格（等比 2D 版 40px 格的 5px）
+- 炸弹 2 秒引信、十字火焰、`chainQueue` 连锁；遥控弹 fuse=9999 按键引爆
+- 玩家死亡只重生该玩家（局部，不重建地图），特技道具死亡丢失；过关全队 +1 命
+- 消灭全部敌人后踩出口过关；炸出口/道具刷怪（上限 MAX_ENEMIES=10）；超时刷 8 只 Pontan
+- 敌人 5 种（ballom/onil/minvo/ovapi/pontan），`chase` 概率追击、`through` 穿软砖
+
+### 模型（bombers3d.js）
+
+- 玩家：白身体球 + 蓝帽半球/帽檐 + 手脚；遥控形态绿帽 + 天线红灯
+- 敌人：球身 + 天线 + 追踪瞳孔；幽灵（ovapi/pontan）半透明半球 + 锯齿裙边
+- 炸弹：黑球 + 引信火花（脉动 + 濒爆加速）；遥控弹蓝身 + 闪烁红灯
+- 道具：**朝向镜头的 Canvas 徽章**（`badge.quaternion.copy(camera.quaternion)`）+ 地面光环
+- 出口门：拱门框 + 发光门板（全灭敌人后转金色脉动）
+
+## 运行与测试
+
+```bash
+# 游玩：浏览器打开 index.html（file:// 可用）
+# 测试：
+node smoke-test.js        # 或 npm test（全流程冒烟）
+node path-regression.js   # 通道回归：爆炸后无隐形障碍 / 遥控弹死亡引爆
+
+# 升级 Three 后重新打包：
+npm install
+npm run bundle:three
+```
+
+smoke-test 覆盖：配置/关卡结构校验、完整流程（移动 / 放弹 / 爆炸 / 敌杀 / 过关 / 重生 /
+Game Over）、遥控炸弹、超时狂暴、双人（分键 / 友伤 / 任一踩门 / 双灭）、全部道具效果、
+暂停、键盘链路、HTML 交付完整性。WebGL 在无头环境用 Render/FX 桩替代。
+
+path-regression 覆盖：水平/垂直走廊炸穿后往返畅通（静止时前方必为真实砖块，无隐形墙）、
+遥控炸弹在主人死亡后立即引爆（不遗留永久路障）。
+
+## 约定与注意点
+
+- 全中文 UI 与注释
+- **新常量一律进 `config.js`（含注释）**，不要在 game.js 里散落魔法数字
+- **逻辑改 `game.js`/`level.js`/`config.js`，渲染改 `scene.js`/`bombers3d.js`/
+  `effects3d.js`/`hud3d.js`**，通过 `Render.*`/`FX.*` 通信，勿在逻辑里直接碰 THREE 对象
+- 砖块变化务必走 `Render.updateTile`（局部更新），避免整层重建
+- 与 `bomber/` 保持玩法同构，改动可对照 2D 版；但**不要**反向修改 `bomber/`
+- 保持 `file://` 直开：Three 用本地 IIFE，不引入 CDN / ES Module / fetch
+- 冒烟测试加载顺序 = index.html 的脚本顺序（跳过 3D 视图层），桩 `Render`/`FX` 必须在
+  `Game.init()` 前注入

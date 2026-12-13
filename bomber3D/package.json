@@ -1,0 +1,14 @@
+{
+  "name": "bomber3d",
+  "version": "1.0.0",
+  "private": true,
+  "description": "炸弹人 3D · Three.js stereo arena",
+  "scripts": {
+    "bundle:three": "node scripts/bundle-three.mjs",
+    "test": "node smoke-test.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "three": "^0.170.0"
+  }
+}

@@ -1,0 +1,271 @@
+/* ================= 炸弹人 3D · 暗色主题 ================= */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+:root {
+  --bg: #10160e;
+  --panel: rgba(16, 24, 12, 0.86);
+  --line: rgba(140, 200, 120, 0.22);
+  --gold: #ffe873;
+  --green: #7ee0ff;
+  --danger: #ff6b6b;
+}
+
+html, body {
+  font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: radial-gradient(1200px 800px at 50% -10%, #1c2a16 0%, var(--bg) 60%);
+  color: #e8f0e0;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+}
+
+#wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(96vw, 980px);
+}
+
+/* ---------- HUD ---------- */
+#hud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  align-items: center;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 14px;
+  font-size: 14px;
+}
+.hud-item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: #a8c8a0;
+}
+.hud-item b {
+  color: #fff;
+  font-size: 16px;
+  min-width: 2ch;
+  font-variant-numeric: tabular-nums;
+}
+.hud-player {
+  display: flex;
+  gap: 8px 14px;
+  align-items: center;
+  padding-left: 14px;
+  border-left: 1px solid var(--line);
+}
+.hud-tag {
+  background: #2f6bff;
+  color: #fff;
+  border-radius: 4px;
+  padding: 1px 7px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.hud-tag-p2 { background: #ff8a3d; }
+#hud-p2 { display: none; }
+
+/* ---------- 舞台 ---------- */
+#stage {
+  position: relative;
+}
+#board-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 15 / 13;
+  max-height: 72vh;
+  margin: 0 auto;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  background: #6e8a4e;
+}
+#board-wrap canvas {
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+}
+.boot-error {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: #ffb0a0;
+  background: rgba(8, 12, 8, 0.92);
+  padding: 24px;
+  font-size: 15px;
+  z-index: 9;
+}
+
+/* ---------- 覆盖层 ---------- */
+#overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 14, 8, 0.55);
+  backdrop-filter: blur(3px);
+  z-index: 5;
+}
+#overlay.hidden { display: none; }
+#overlay .panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 26px 34px;
+  text-align: center;
+  max-width: 92%;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.6);
+}
+#overlay h1 {
+  font-size: 26px;
+  letter-spacing: 2px;
+  margin-bottom: 12px;
+  color: var(--gold);
+  text-shadow: 0 2px 12px rgba(255, 232, 115, 0.35);
+}
+#overlay p {
+  font-size: 13px;
+  line-height: 1.9;
+  color: #c8d8c0;
+  margin-bottom: 16px;
+}
+#overlay p b { color: #fff; }
+#overlay p strong { color: var(--gold); }
+.ov-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.ov-actions button {
+  font: inherit;
+  font-weight: 700;
+  font-size: 15px;
+  padding: 10px 26px;
+  border-radius: 8px;
+  border: 1px solid #4a8a3a;
+  background: linear-gradient(180deg, #3a7a2a, #2a5a1e);
+  color: #fff;
+  cursor: pointer;
+  transition: transform 0.12s, box-shadow 0.12s;
+}
+.ov-actions button:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 18px rgba(70, 160, 50, 0.4);
+}
+.ov-actions .btn-alt {
+  border-color: #8a6a2a;
+  background: linear-gradient(180deg, #a86a1e, #7a4a12);
+}
+
+/* ---------- 过关横幅 / 冻结 ---------- */
+#banner {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(0, 0, 0, 0.5);
+  border-radius: 14px;
+  padding: 20px 40px;
+  text-align: center;
+  z-index: 4;
+  pointer-events: none;
+}
+#banner.hidden { display: none; }
+.banner-title {
+  font-size: 26px;
+  font-weight: 800;
+  color: var(--gold);
+  margin-bottom: 8px;
+}
+.banner-sub {
+  font-size: 16px;
+  color: #fff;
+}
+#freeze-fx {
+  position: absolute;
+  left: 50%;
+  top: 12px;
+  transform: translateX(-50%);
+  background: rgba(140, 200, 255, 0.18);
+  border: 1px solid rgba(160, 220, 255, 0.5);
+  color: #d8ecff;
+  border-radius: 8px;
+  padding: 4px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  z-index: 4;
+  pointer-events: none;
+}
+#freeze-fx.hidden { display: none; }
+
+/* ---------- 3D 浮字 ---------- */
+.hud3d-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 4; }
+.fx-float {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  font-weight: 800;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* ---------- 提示行 ---------- */
+#tips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  justify-content: center;
+  font-size: 12.5px;
+  color: #8aa882;
+}
+
+/* ---------- 触屏 ---------- */
+#touch { display: none; }
+@media (pointer: coarse) {
+  #touch {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 4px;
+  }
+  #dpad {
+    display: grid;
+    grid-template-columns: repeat(3, 58px);
+    grid-template-rows: repeat(3, 58px);
+    gap: 4px;
+  }
+  #dpad button, #tact button {
+    font-size: 22px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: #fff;
+    border-radius: 12px;
+    touch-action: none;
+  }
+  #tact { display: flex; gap: 12px; }
+  #tact button {
+    width: 72px;
+    height: 72px;
+    border-radius: 50%;
+  }
+}
+
+@media (max-width: 720px) {
+  #hud { font-size: 12px; gap: 6px 10px; padding: 6px 10px; }
+  .hud-item b { font-size: 14px; }
+  .hud-player { border-left: none; padding-left: 0; width: 100%; }
+  #tips { font-size: 11px; }
+}

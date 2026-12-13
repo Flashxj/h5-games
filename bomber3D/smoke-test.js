@@ -1,0 +1,502 @@
+'use strict';
+
+/* ================= 炸弹人 3D · 冒烟测试 =================
+   第一部分：配置 / 关卡结构校验
+   第二部分：无头 DOM + Render/FX 桩，驱动完整游戏流程（vm 共享作用域）
+   运行: node smoke-test.js */
+
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+let pass = 0, fail = 0;
+function check(name, cond) {
+  if (cond) { pass++; }
+  else { fail++; console.log('  ✗ ' + name); }
+}
+function section(t) { console.log('== ' + t + ' =='); }
+
+/* ================= 第一部分：配置校验 ================= */
+section('配置检查');
+
+const configCode = fs.readFileSync(path.join(__dirname, 'js/config.js'), 'utf8');
+const levelCode = fs.readFileSync(path.join(__dirname, 'js/level.js'), 'utf8');
+
+{
+  const cfg = new Function(
+    configCode + '\nreturn { COLS, ROWS, CELL, FUSE_TIME, FLAME_TIME, BASE_SPEED, MAX_SPEED, SPEED_STEP, BASE_RANGE, MAX_RANGE, MAX_BOMBS, SPAWN_INVULN, START_LIVES, MAX_LIVES, LEVEL_TIME, MAX_ENEMIES, PONTAN_COUNT, CLOCK_TIME, POWERUP_POOL, DX, DY, ENEMY, TICK_MS };'
+  )();
+  check('地图尺寸 21×15（3D 扩大版）', cfg.COLS === 21 && cfg.ROWS === 15);
+  check('固定时间步 = 1000/60', Math.abs(cfg.TICK_MS - 1000 / 60) < 1e-9);
+  check('FC 初始火力 = 1', cfg.BASE_RANGE === 1);
+  check('初始生命 = 3', cfg.START_LIVES === 3);
+  check('限时 200 秒', cfg.LEVEL_TIME === 200);
+  check('同屏敌人上限 10', cfg.MAX_ENEMIES === 10);
+  check('道具池含 9 种',
+    ['B', 'F', 'S', 'R', 'W', 'P', 'V', 'C', 'L'].every(k => cfg.POWERUP_POOL.includes(k)));
+  check('敌人共 5 种', Object.keys(cfg.ENEMY).length === 5);
+  check('敌人速度分层', cfg.ENEMY.pontan.speed > cfg.ENEMY.minvo.speed && cfg.ENEMY.minvo.speed > cfg.ENEMY.onil.speed);
+  check('移速上限 > 初始', cfg.MAX_SPEED > cfg.BASE_SPEED);
+}
+
+/* Level.build 独立跑（依赖 config） */
+{
+  const lvl = new Function(configCode + '\n' + levelCode + '\nreturn Level;')();
+  let ok = true;
+  try {
+    for (let i = 0; i < 30; i++) {
+      lvl.build();
+      const cnt = { hard: 0, brick: 0, floor: 0 };
+      for (let y = 0; y < 13; y++)
+        for (let x = 0; x < 15; x++) {
+          const c = lvl.cell(x, y);
+          if (c === 1) cnt.hard++;
+          else if (c === 2) cnt.brick++;
+          else cnt.floor++;
+        }
+      if (cnt.hard < 60) ok = false;             // 边界 + 石柱
+      if (cnt.brick < 10) ok = false;             // 至少一些软砖
+      const ex = lvl.exit();
+      if (ex.tx < 0 || ex.ty < 0) ok = false;     // 出口存在
+      if (lvl.cell(ex.tx, ex.ty) === 1) ok = false; // 出口不在硬墙上
+    }
+  } catch (e) { ok = false; console.log('  ' + e.message); }
+  check('Level.build 30 次结构合法', ok);
+  check('出生点 1,1 可站立', lvl.cell(1, 1) !== 1);
+}
+
+/* ================= 第二部分：无头模拟 ================= */
+section('无头模拟');
+
+/* ---- DOM / BOM 桩 ---- */
+function makeCtxStub() {
+  const noop = () => {};
+  return new Proxy({}, {
+    get(t, p) {
+      if (p === 'canvas') return {};
+      return typeof p === 'string' ? (t[p] !== undefined ? t[p] : noop) : noop;
+    },
+    set(t, p, v) { t[p] = v; return true; },
+  });
+}
+
+const elements = {};
+function el(id) {
+  if (!elements[id]) {
+    const noop = () => {};
+    elements[id] = {
+      id,
+      tagName: 'div',
+      textContent: '',
+      innerHTML: '',
+      width: 0, height: 0,
+      style: {},
+      dataset: {},
+      children: [],
+      classList: { add: noop, remove: noop, toggle: noop, contains: () => false },
+      addEventListener: noop,
+      removeEventListener: noop,
+      appendChild(c) { elements[id].children.push(c); return c; },
+      getContext: () => makeCtxStub(),
+      insertAdjacentHTML: noop,
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 600, height: 520 }),
+    };
+  }
+  return elements[id];
+}
+
+let rafCb = null;
+const listeners = {};
+let t = 0;
+const sandbox = {
+  console,
+  Math,
+  performance: { now: () => t },
+  requestAnimationFrame: cb => { rafCb = cb; return 1; },
+  addEventListener(type, cb) { (listeners[type] = listeners[type] || []).push(cb); },
+  removeEventListener: () => {},
+  navigator: { userAgent: 'node' },
+  matchMedia: () => ({ matches: false }),
+  devicePixelRatio: 1,
+  AudioContext: undefined,
+  webkitAudioContext: undefined,
+  document: {
+    getElementById: el,
+    createElement(tag) { return el('_' + tag + '_' + Math.random().toString(36).slice(2)); },
+    querySelectorAll: () => [],
+    body: { appendChild: () => {}, addEventListener: () => {} },
+  },
+  localStorage: {
+    getItem: () => null,
+    setItem: () => {},
+    removeItem: () => {},
+  },
+};
+sandbox.window = sandbox;
+vm.createContext(sandbox);
+
+/* ---- 无头 Render / FX 桩（3D 层不进测试） ---- */
+const stubFX = {
+  reset() {}, update() {}, shakeOffset() { return { x: 0, y: 0 }; },
+  sparks() {}, smoke() {}, ring() {}, debris() {}, explosion() {},
+  hit() {}, freezeAura() {}, text() {}, score() {}, shake() {},
+  getTexts() { return []; }, setMaxParticles() {},
+};
+const stubRender = {
+  init() {}, buildTerrain() {}, updateTile() {},
+  beginFrame() {}, endFrame() {}, drawMenuBg() {},
+  drawExit() {}, drawPowerup() {}, drawPlayerEntity() {},
+  drawEnemyEntity() {}, drawBombEntity() {}, drawFlame() {},
+};
+sandbox.Render = stubRender;
+sandbox.FX = stubFX;
+
+/* ---- 加载逻辑脚本（顺序 = index.html 顺序，跳过 3D 视图层） ----
+   vm 同一 context 的脚本共享全局词法环境：config/level/game 的顶层
+   const 声明对后续 runInContext 可见（与浏览器 <script> 一致）。 */
+const logicFiles = ['config.js', 'audio.js', 'level.js', 'levelmap.js', 'game.js'];
+for (const f of logicFiles) check(`源文件存在: js/${f}`, fs.existsSync(path.join(__dirname, 'js', f)));
+
+for (const f of logicFiles) {
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'js', f), 'utf8'), sandbox, { filename: f });
+}
+
+/* ---- 手动调 Game.init()（模拟 main.js），并导出内部引用 ---- */
+vm.runInContext(`
+  Game.init();
+  __test = { game, keys, startGame, placeBomb, update, updateClear, render, loadLevel,
+    tryBombAction, detonateRemote, killPlayer, flameDamage, applyPowerup, enemyPassable,
+    blocked, tilesOf, makeEnemy,
+    get players(){return players}, get enemies(){return enemies},
+    get bombs(){return bombs}, get flames(){return flames},
+    get droppedPowerups(){return droppedPowerups} };
+`, sandbox);
+const T = sandbox.__test;
+
+function frames(n, stepMs = 16) {
+  for (let i = 0; i < n; i++) {
+    t += stepMs;
+    const cb = rafCb; rafCb = null;
+    if (cb) cb(t);
+  }
+}
+function key(k) {
+  for (const cb of (listeners.keydown || [])) cb({ key: k, preventDefault: () => {} });
+}
+function keyUp(k) {
+  for (const cb of (listeners.keyup || [])) cb({ key: k, preventDefault: () => {} });
+}
+const run = code => vm.runInContext(code, sandbox);
+
+check('初始状态为 title', T.game.state === 'title');
+
+/* ---- 基础流程 ---- */
+T.startGame('1p');
+check('开局进入 playing', T.game.state === 'playing');
+check('单人模式 1 名玩家', T.players.length === 1);
+check('初始火力 = 1', T.players[0].range === 1);
+
+/* 模拟移动 */
+T.keys['arrowright'] = true;
+frames(30);
+const x1 = T.players[0].x;
+T.keys['arrowright'] = false;
+frames(30);
+check('玩家可以移动', x1 > 1);
+
+/* 放炸弹爆炸 */
+run(`
+  for (let y = 1; y < 3; y++) for (let x = 1; x < 5; x++) if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
+  players[0].x = 1; players[0].y = 1;
+  placeBomb(players[0]);
+`);
+check('炸弹已放置', T.bombs.length === 1);
+frames(200);
+check('引信耗尽炸弹爆炸', T.bombs.length === 0);
+
+/* 敌人接触致死（局部死亡，世界仍 playing） */
+T.startGame('1p');
+frames(5);
+run(`
+  for (let y = 1; y < 4; y++) for (let x = 1; x < 5; x++) if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
+  players[0].invuln = 0;
+  players[0].x = 1; players[0].y = 1;
+  enemies.length = 0;
+  enemies.push(makeEnemy(1, 1, 'ballom', 1));
+`);
+frames(3);
+check('敌人接触致死', !T.players[0].alive && T.players[0].lives === 2);
+check('死亡后世界仍 playing', T.game.state === 'playing');
+
+/* 跑一段时间稳定 */
+T.startGame('1p');
+let stable = true;
+try { frames(600); } catch (e) { stable = false; console.log('  ' + e.message); }
+check('600 帧运行稳定', stable);
+
+/* 强制通关：清敌 + 踩门 */
+T.startGame('1p');
+frames(5);
+run(`
+  enemies.forEach(e => { e.alive = false; e.dieT = 0.4; });
+  Level.setExit(2, 1, true);
+  if (Level.cell(2, 1) === 2) Level.removeBrick(2, 1);
+  players[0].x = 2; players[0].y = 1;
+`);
+frames(10);
+check('踩出口过关', T.game.state === 'clear');
+frames(200);
+check('过关后进入下一关', T.game.levelNo === 2 && T.game.state === 'playing');
+
+/* 死亡局部重生：地图不重建 */
+T.startGame('1p');
+frames(5);
+run(`
+  if (Level.cell(3, 3) !== 1) Level.setBrick(3, 3);
+  Level.setBrick(5, 3);
+`);
+const markerBefore = run('Level.cell(5,3) === 2');
+run(`players[0].invuln = 0; killPlayer(players[0]);`);
+frames(120);
+const afterDeath = run(`({ alive: players[0].alive, marker: Level.cell(5,3) === 2 })`);
+check('死亡后原地重生', afterDeath.alive);
+check('死亡不重建地图', markerBefore && afterDeath.marker);
+
+/* 生命耗尽 → Game Over */
+T.startGame('1p');
+frames(5);
+run(`players[0].lives = 0; players[0].invuln = 0; killPlayer(players[0]);`);
+frames(120);
+check('生命耗尽 Game Over', T.game.state === 'over');
+
+/* ---- 遥控炸弹 ---- */
+T.startGame('1p');
+frames(5);
+run(`
+  for (let y = 1; y < 3; y++) for (let x = 1; x < 5; x++) if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
+  players[0].x = 1; players[0].y = 1;
+  players[0].remote = true;
+  placeBomb(players[0]);
+`);
+const remoteBomb = run('bombs[0] && bombs[0].remote && bombs[0].fuse > 100 && bombs[0].ownerId === 0');
+check('遥控炸弹挂起待引爆', remoteBomb);
+run('detonateRemote(players[0])');
+frames(5);
+const exploded = run('bombs.length === 0 && flames.length > 0');
+check('遥控引爆成功', exploded);
+
+/* ---- 时间耗尽刷 Pontan ---- */
+T.startGame('1p');
+frames(5);
+run('game.timeLeft = 0.05');
+frames(20);
+const frenzy = run('game.frenzy && enemies.some(e => e.alive && e.kind === "pontan")');
+check('超时狂暴 Pontan', frenzy);
+
+/* ---- 双人模式 ---- */
+T.startGame('2p');
+frames(5);
+check('双人两名玩家', T.players.length === 2 && T.players[0].alive && T.players[1].alive);
+check('P2 出生在右侧', T.players[1].x > T.players[0].x);
+
+/* P2 WASD 移动 */
+const p2x0 = T.players[1].x;
+T.keys['a'] = true;
+frames(30);
+T.keys['a'] = false;
+check('P2 WASD 移动', T.players[1].x < p2x0);
+
+/* P2 放弹 */
+run(`
+  for (let y = 1; y < 3; y++) for (let x = COLS - 5; x < COLS - 1; x++)
+    if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
+  players[1].x = (COLS - 2); players[1].y = 1;
+  placeBomb(players[1]);
+`);
+check('P2 炸弹归属正确', T.bombs.length === 1 && T.bombs[0].ownerId === 1);
+
+/* 友伤：P1 被火焰炸到 */
+T.startGame('2p');
+frames(5);
+run(`
+  for (let y = 1; y < 4; y++) for (let x = 1; x < 6; x++)
+    if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
+  players[0].x = 1; players[0].y = 1; players[0].invuln = 0;
+  players[1].x = 3; players[1].y = 1; players[1].invuln = 999;
+  bombs.length = 0; flames.length = 0;
+  flames.push({ tx: 1, ty: 1, t: 1 });
+  flameDamage();
+`);
+check('友伤只杀死 P1', !T.players[0].alive && T.players[1].alive);
+
+/* 双人任一踩门过关 */
+T.startGame('2p');
+frames(5);
+run(`
+  enemies.forEach(e => { e.alive = false; e.dieT = 0.4; });
+  Level.setExit(COLS - 3, 1, true);
+  if (Level.cell(COLS - 3, 1) === 2) Level.removeBrick(COLS - 3, 1);
+  players[1].x = (COLS - 3); players[1].y = 1;
+`);
+frames(10);
+check('P2 踩门过关', T.game.state === 'clear');
+
+/* 双人都无命 → Game Over */
+T.startGame('2p');
+frames(5);
+run(`
+  players[0].lives = 0; players[0].invuln = 0; killPlayer(players[0]);
+  players[1].lives = 0; players[1].invuln = 0; killPlayer(players[1]);
+`);
+frames(120);
+check('双灭 Game Over', T.game.state === 'over');
+
+/* ---- 道具效果 ---- */
+T.startGame('1p');
+frames(5);
+const wallOk = run(`
+  (() => {
+    for (let y = 1; y < 4; y++) for (let x = 1; x < 5; x++)
+      if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
+    Level.setBrick(2, 1);
+    players[0].x = 1; players[0].y = 1;
+    players[0].wallPass = true;
+    return !blocked(2, 1, tilesOf(players[0].x, players[0].y), players[0]);
+  })()
+`);
+check('穿墙靴穿软砖', wallOk);
+
+const bombPassOk = run(`
+  (() => {
+    for (let y = 1; y < 3; y++) for (let x = 1; x < 5; x++)
+      if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
+    players[0].wallPass = false;
+    players[0].bombPass = true;
+    players[0].x = 1; players[0].y = 1;
+    bombs.length = 0;
+    bombs.push({ tx: 2, ty: 1, fuse: 9, range: 1, remote: false, ownerId: 0 });
+    return !blocked(2, 1, tilesOf(players[0].x, players[0].y), players[0]);
+  })()
+`);
+check('穿炸弹穿炸弹格', bombPassOk);
+
+run(`
+  players[0].x = 1; players[0].y = 1;
+  players[0].invuln = 0; players[0].flamePass = true; players[0].alive = true;
+  flames.length = 0;
+  flames.push({ tx: 1, ty: 1, t: 1 });
+  flameDamage();
+`);
+check('防火衣免火焰', T.players[0].alive);
+
+run(`applyPowerup(players[0], 'C', 1, 1);`);
+check('时钟冻结生效', run('game.freezeT >= CLOCK_TIME - 0.01'));
+
+run(`
+  enemies.length = 0;
+  const e = makeEnemy(3, 1, 'ballom', 1);
+  e.x = 3; e.y = 1; e.tx = 3; e.ty = 1; e.next = { tx: 4, ty: 1 }; e.dir = 0;
+  enemies.push(e);
+  const bx = e.x;
+  update(0.2);
+  __freezeMoved = Math.abs(enemies[0].x - bx) > 0.01;
+`);
+check('冻结时敌人不移动', !sandbox.__freezeMoved);
+
+{
+  const lifeOk = run(`
+    (() => {
+      const before = players[0].lives;
+      applyPowerup(players[0], 'L', 1, 1);
+      return players[0].lives === Math.min(MAX_LIVES, before + 1);
+    })()
+  `);
+  check('生命 +1', lifeOk);
+}
+
+/* ---- 普通怪不能穿砖；幽灵可以 ---- */
+{
+  const pass = run(`
+    (() => {
+      bombs.length = 0;
+      for (let y = 1; y < 5; y++) for (let x = 1; x < 6; x++)
+        if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
+      Level.setBrick(2, 1);
+      const a = makeEnemy(1, 1, 'ballom', 1);
+      const g = makeEnemy(1, 1, 'ovapi', 6);
+      return { solid: !enemyPassable(a, 0), ghost: enemyPassable(g, 0) };
+    })()
+  `);
+  check('砖块阻挡普通怪 / 幽灵可穿', pass.solid && pass.ghost);
+}
+
+/* ---- 暂停 / 恢复 ---- */
+T.startGame('1p');
+frames(5);
+key('p');
+check('P 键暂停', T.game.state === 'paused');
+frames(10);
+const timeAtPause = T.game.timeLeft;
+frames(30);
+check('暂停时时间不流逝', Math.abs(T.game.timeLeft - timeAtPause) < 1e-6);
+key('p');
+check('P 键恢复', T.game.state === 'playing');
+
+/* ---- 键盘开火链路 ---- */
+T.startGame('1p');
+frames(5);
+run(`
+  for (let y = 1; y < 3; y++) for (let x = 1; x < 5; x++) if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
+  players[0].x = 1; players[0].y = 1;
+`);
+key(' ');
+check('空格放炸弹', T.bombs.length === 1);
+keyUp(' ');
+frames(150);
+check('炸弹自动爆炸', T.bombs.length === 0);
+
+/* ---- 回归：放炸弹后可以离开，返回被挡 ---- */
+T.startGame('1p');
+frames(10);
+run(`
+  for (let y = 1; y < 3; y++) for (let x = 1; x < 5; x++) if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
+  players[0].x = 1; players[0].y = 1;
+  placeBomb(players[0]);
+`);
+T.keys['arrowright'] = true;
+frames(60);
+T.keys['arrowright'] = false;
+check('能离开自己的炸弹', T.players[0].x > 2.5);
+
+T.keys['arrowleft'] = true;
+frames(50);
+T.keys['arrowleft'] = false;
+const bx = T.players[0].x;
+check('返回被炸弹阻挡', bx < 2.0 && bx > 1.4);
+
+T.keys['arrowright'] = true;
+frames(25);
+T.keys['arrowright'] = false;
+run('bombs.forEach(b => b.fuse = 0.05)');
+frames(20);
+check('逃离后自己的爆炸不伤己', T.game.state === 'playing' && T.players[0].lives === 3 && T.players[0].alive);
+
+/* ---- HTML / 交付检查 ---- */
+section('交付检查');
+const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+const htmlIds = new Set([...html.matchAll(/id="([^"]+)"/g)].map(m => m[1]));
+const missing = Object.keys(elements).filter(id => !id.startsWith('_') && !htmlIds.has(id));
+check(`HTML 包含脚本引用的元素 ID（缺失: ${missing.join(',') || '无'}）`, missing.length === 0);
+for (const f of logicFiles) {
+  check(`HTML 引用脚本: js/${f}`, html.includes(`js/${f}`));
+}
+for (const f of ['bombers3d.js', 'effects3d.js', 'hud3d.js', 'scene.js', 'main.js']) {
+  check(`HTML 引用 3D 脚本: js/${f}`, html.includes(`js/${f}`));
+}
+check('HTML 引用本地 Three.js', html.includes('lib/three.min.js'));
+check('本地 Three.js 文件存在', fs.existsSync(path.join(__dirname, 'lib/three.min.js')));
+check('AGENTS.md 存在', fs.existsSync(path.join(__dirname, 'AGENTS.md')));
+check('README.md 存在', fs.readFileSync(path.join(__dirname, 'README.md'), 'utf8').length > 0);
+
+console.log(`\n通过 ${pass} · 失败 ${fail}`);
+process.exit(fail ? 1 : 0);

@@ -1,0 +1,1204 @@
+'use strict';
+
+/* ================= 炸弹人 3D · 主逻辑（单人 / 双人合作） =================
+   与 2D 版 bomber/game.js 同构，坐标单位改为「格」（1 格 = 1 世界单位）。
+   渲染通过全局 Render / FX 调用 3D 层（scene.js 注入），逻辑不直接碰 THREE。 */
+
+const TILE = 1;                 // 单位：格（保留 2D 版变量名便于对照）
+const HB_INSET = HITBOX_INSET;  // 碰撞盒内缩（config 统一配置）
+
+const overlay = document.getElementById('overlay');
+const ovTitle = document.getElementById('ov-title');
+const ovText = document.getElementById('ov-text');
+const ovBtn = document.getElementById('ov-btn');
+const ovBtn2 = document.getElementById('ov-btn-2');
+const banner = document.getElementById('banner');
+const freezeFx = document.getElementById('freeze-fx');
+const $ = id => document.getElementById(id);
+
+const PLAYER_SPAWN = [
+  [1, 1],
+  [COLS - 2, 1],
+];
+
+/* ---------------- 状态 ---------------- */
+const game = {
+  state: 'title',   // title | playing | paused | over | clear
+  mode: '1p',       // 1p | 2p
+  score: 0,
+  levelNo: 1,
+  time: 0,          // 动画时钟（秒）
+  timeLeft: LEVEL_TIME,
+  frenzy: false,
+  freezeT: 0,       // 时钟冻结敌人剩余时间
+  shake: 0,
+  clearT: 0,
+  clearBonus: 0,
+};
+
+let players = [];
+let enemies = [];
+let bombs = [];
+let flames = [];
+let droppedPowerups = [];
+let chainQueue = [];
+let keys = {};
+
+/* 敌人出生点（按关卡顺序使用） */
+const SPAWNS = [
+  [COLS - 2, 1], [1, ROWS - 2], [COLS - 2, ROWS - 2],
+  [7, 1], [1, 6], [COLS - 2, 6], [7, ROWS - 2],
+  [4, 1], [10, 1], [4, ROWS - 2], [10, ROWS - 2],
+  [1, 3], [COLS - 2, 3], [1, 9], [COLS - 2, 9],
+];
+
+/* ---------------- 工具 ---------------- */
+function rectsOverlap(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+function hitbox(x, y) {
+  return { x: x + HB_INSET, y: y + HB_INSET, w: TILE - HB_INSET * 2, h: TILE - HB_INSET * 2 };
+}
+function allEnemiesDead() {
+  return enemies.length > 0 && enemies.every(e => !e.alive);
+}
+function aliveCount() {
+  return enemies.filter(e => e.alive).length;
+}
+function alivePlayers() {
+  return players.filter(p => p.alive);
+}
+function playerCount() {
+  return game.mode === '2p' ? 2 : 1;
+}
+/** 浮字（3D 投影飘字，由 FX 层渲染） */
+function toast(text, gx, gy, color) {
+  if (FX.text) FX.text(gx, gy, text, color || '#ffe873');
+}
+
+/* ---------------- 实体 ---------------- */
+function makePlayer(id, keep) {
+  const [sx, sy] = PLAYER_SPAWN[id] || PLAYER_SPAWN[0];
+  const p = {
+    id,
+    spawnTx: sx,
+    spawnTy: sy,
+    x: sx * TILE,
+    y: sy * TILE,
+    dir: 1,
+    moving: false,
+    alive: true,
+    lives: START_LIVES,
+    deathT: 0,
+    maxBombs: 1,
+    range: BASE_RANGE,
+    speed: BASE_SPEED,
+    remote: false,
+    wallPass: false,   // 穿软砖
+    bombPass: false,   // 穿炸弹
+    flamePass: false,  // 防火焰（死亡丢失）
+    invuln: SPAWN_INVULN,
+    lastAxis: null,
+    bombKeyLatch: false,
+  };
+  if (keep) {
+    p.maxBombs = keep.maxBombs;
+    p.range = keep.range;
+    p.speed = keep.speed;
+    p.remote = keep.remote;
+    p.wallPass = keep.wallPass;
+    p.bombPass = keep.bombPass;
+    p.flamePass = keep.flamePass;
+    p.lives = keep.lives;
+  }
+  return p;
+}
+
+function respawnPlayer(p) {
+  p.x = p.spawnTx * TILE;
+  p.y = p.spawnTy * TILE;
+  p.dir = 1;
+  p.moving = false;
+  p.alive = true;
+  p.deathT = 0;
+  p.invuln = SPAWN_INVULN;
+  p.remote = false;
+  p.wallPass = false;
+  p.bombPass = false;
+  p.flamePass = false;
+  p.bombKeyLatch = false;
+}
+
+function pickEnemyKind(levelNo) {
+  if (levelNo >= 6 && Math.random() < 0.2) return 'ovapi';
+  if (levelNo >= 4 && Math.random() < 0.3) return 'minvo';
+  if (levelNo >= 2 && Math.random() < 0.4) return 'onil';
+  return 'ballom';
+}
+
+function makeEnemy(tx, ty, kind, levelNo) {
+  const def = ENEMY[kind] || ENEMY.ballom;
+  const boost = Math.min((levelNo - 1) * 0.1, 0.9);
+  return {
+    x: tx * TILE,
+    y: ty * TILE,
+    tx, ty,
+    next: null,
+    dir: Math.floor(Math.random() * 4),
+    kind,
+    speed: def.speed + boost,
+    chase: def.chase,
+    through: def.through,
+    score: def.score,
+    alive: true,
+    dieT: 0,
+    t: Math.random() * 10,
+  };
+}
+
+function clearSpawnTile(sx, sy) {
+  if (Level.cell(sx, sy) === CELL.BRICK) {
+    Level.removeBrick(sx, sy);
+    if (Render.updateTile) Render.updateTile(sx, sy, CELL.FLOOR);
+    const p = Level.pickupAt(sx, sy);
+    if (p) droppedPowerups.push({ tx: sx, ty: sy, type: p });
+  }
+}
+
+function spawnEnemies(levelNo, kindOverride, count) {
+  const list = [];
+  const n = count != null ? count : Math.min(3 + Math.floor((levelNo - 1) * 0.8), 8);
+  const spots = SPAWNS.slice();
+  // 双人时避免占用 P2 出生角作为优先刷怪点
+  if (game.mode === '2p') {
+    const idx = spots.findIndex(([x, y]) => x === COLS - 2 && y === 1);
+    if (idx >= 0) spots.splice(idx, 1);
+  }
+  for (let i = spots.length - 1; i > 3; i--) {
+    const j = 3 + Math.floor(Math.random() * (i - 2));
+    [spots[i], spots[j]] = [spots[j], spots[i]];
+  }
+  for (let i = 0; i < n && spots.length; i++) {
+    const [sx, sy] = spots.shift();
+    clearSpawnTile(sx, sy);
+    const kind = kindOverride || pickEnemyKind(levelNo);
+    list.push(makeEnemy(sx, sy, kind, levelNo));
+  }
+  return list;
+}
+
+/** 在空地刷怪（炸门/道具、时间耗尽） */
+function spawnExtraEnemies(kind, want) {
+  const need = Math.min(want, MAX_ENEMIES - aliveCount());
+  if (need <= 0) return;
+  const floors = [];
+  for (let y = 1; y < ROWS - 1; y++)
+    for (let x = 1; x < COLS - 1; x++) {
+      if (Level.cell(x, y) !== CELL.FLOOR) continue;
+      if (bombs.some(b => b.tx === x && b.ty === y)) continue;
+      let near = false;
+      for (const p of alivePlayers()) {
+        const ptx = Math.floor((p.x + TILE / 2) / TILE);
+        const pty = Math.floor((p.y + TILE / 2) / TILE);
+        if (Math.abs(x - ptx) + Math.abs(y - pty) < 3) { near = true; break; }
+      }
+      if (near) continue;
+      floors.push([x, y]);
+    }
+  for (let i = floors.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [floors[i], floors[j]] = [floors[j], floors[i]];
+  }
+  for (let i = 0; i < need && floors.length; i++) {
+    const [sx, sy] = floors.shift();
+    enemies.push(makeEnemy(sx, sy, kind, game.levelNo));
+  }
+  if (need > 0) {
+    toast('敌袭！', COLS / 2, ROWS / 2, '#ff6b6b');
+    Sfx.alert();
+    FX.ring && FX.ring(COLS / 2, ROWS / 2, 2);
+  }
+}
+
+function loadLevel(newGame, keepRemote) {
+  Level.build();
+  bombs = [];
+  flames = [];
+  droppedPowerups = [];
+  chainQueue = [];
+  game.timeLeft = LEVEL_TIME;
+  game.frenzy = false;
+  game.freezeT = 0;
+  game.clearBonus = 0;
+  if (Render.buildTerrain) Render.buildTerrain(LevelMap.rebuild());
+  const n = playerCount();
+  const prev = players.slice();
+  players = [];
+  for (let i = 0; i < n; i++) {
+    const keep = newGame ? null : prev[i];
+    const p = makePlayer(i, keep);
+    if (newGame || !keepRemote) {
+      p.remote = false;
+      p.wallPass = false;
+      p.bombPass = false;
+      p.flamePass = false;
+    }
+    // 过关时若该玩家已出局，仍带到新关但保持出局状态需有命；过关会补命
+    if (!newGame && keep && keep.lives <= 0 && !keep.alive) {
+      p.lives = 0;
+      p.alive = false;
+      p.deathT = 99;
+    }
+    players.push(p);
+  }
+  enemies = spawnEnemies(game.levelNo);
+  FX.reset && FX.reset();
+}
+
+/* ---------------- 玩家 ---------------- */
+function tilesOf(x, y) {
+  const hb = hitbox(x, y);
+  const set = new Set();
+  const minTx = Math.floor(hb.x / TILE), maxTx = Math.floor((hb.x + hb.w - 0.01) / TILE);
+  const minTy = Math.floor(hb.y / TILE), maxTy = Math.floor((hb.y + hb.h - 0.01) / TILE);
+  for (let ty = minTy; ty <= maxTy; ty++)
+    for (let tx = minTx; tx <= maxTx; tx++)
+      set.add(tx + ',' + ty);
+  return set;
+}
+
+function playerSolid(tx, ty, ignoreCur, p) {
+  const c = Level.cell(tx, ty);
+  if (c === CELL.HARD) return true;
+  if (c === CELL.BRICK && !(p && p.wallPass)) return true;
+  if (ignoreCur && ignoreCur.has(tx + ',' + ty)) return false;
+  if (bombs.some(b => b.tx === tx && b.ty === ty) && !(p && p.bombPass)) return true;
+  return false;
+}
+
+function blocked(x, y, ignoreCur, p) {
+  const hb = hitbox(x, y);
+  const minTx = Math.floor(hb.x / TILE), maxTx = Math.floor((hb.x + hb.w - 0.01) / TILE);
+  const minTy = Math.floor(hb.y / TILE), maxTy = Math.floor((hb.y + hb.h - 0.01) / TILE);
+  for (let ty = minTy; ty <= maxTy; ty++)
+    for (let tx = minTx; tx <= maxTx; tx++)
+      if (playerSolid(tx, ty, ignoreCur, p)) return true;
+  return false;
+}
+
+/** 主轴被挡时，沿副轴滑向最近可通行对齐格 */
+function slideInto(p, axis, dir, sp, cur) {
+  const SLIDE_MAX = TILE * 0.5 - 0.02;
+  if (axis === 'x') {
+    const targets = new Set([
+      Math.floor(p.y / TILE) * TILE,
+      Math.ceil(p.y / TILE) * TILE,
+      Math.round(p.y / TILE) * TILE,
+    ]);
+    let best = null, bestDist = Infinity;
+    for (const ty of targets) {
+      const dist = Math.abs(ty - p.y);
+      if (dist < 0.01 || dist > SLIDE_MAX || dist >= bestDist) continue;
+      if (blocked(p.x, ty, cur, p)) continue;
+      if (blocked(p.x + dir * sp, ty, cur, p)) continue;
+      best = ty; bestDist = dist;
+    }
+    if (best === null) return false;
+    p.y += Math.sign(best - p.y) * Math.min(sp, bestDist);
+    if (!blocked(p.x + dir * sp, p.y, cur, p)) p.x += dir * sp;
+    return true;
+  }
+  const targets = new Set([
+    Math.floor(p.x / TILE) * TILE,
+    Math.ceil(p.x / TILE) * TILE,
+    Math.round(p.x / TILE) * TILE,
+  ]);
+  let best = null, bestDist = Infinity;
+  for (const tx of targets) {
+    const dist = Math.abs(tx - p.x);
+    if (dist < 0.01 || dist > SLIDE_MAX || dist >= bestDist) continue;
+    if (blocked(tx, p.y, cur, p)) continue;
+    if (blocked(tx, p.y + dir * sp, cur, p)) continue;
+    best = tx; bestDist = dist;
+  }
+  if (best === null) return false;
+  p.x += Math.sign(best - p.x) * Math.min(sp, bestDist);
+  if (!blocked(p.x, p.y + dir * sp, cur, p)) p.y += dir * sp;
+  return true;
+}
+
+function wantMove(p) {
+  let wantX = 0, wantY = 0;
+  if (p.id === 0) {
+    if (keys['arrowleft']) wantX = -1;
+    if (keys['arrowright']) wantX = 1;
+    if (keys['arrowup']) wantY = -1;
+    if (keys['arrowdown']) wantY = 1;
+    // 单人时 WASD 也可控 P1
+    if (game.mode === '1p') {
+      if (keys['a']) wantX = -1;
+      if (keys['d']) wantX = 1;
+      if (keys['w']) wantY = -1;
+      if (keys['s']) wantY = 1;
+    }
+  } else {
+    if (keys['a']) wantX = -1;
+    if (keys['d']) wantX = 1;
+    if (keys['w']) wantY = -1;
+    if (keys['s']) wantY = 1;
+  }
+  return { wantX, wantY };
+}
+
+function movePlayer(p, dt) {
+  if (!p.alive) return;
+  const { wantX, wantY } = wantMove(p);
+  if (!wantX && !wantY) { p.moving = false; return; }
+
+  const cur = tilesOf(p.x, p.y);
+  const sp = p.speed * dt;
+
+  const order = (wantX && wantY)
+    ? (p.lastAxis === 'y' ? ['y', 'x'] : ['x', 'y'])
+    : (wantX ? ['x'] : ['y']);
+  let movedAxis = null;
+  for (const ax of order) {
+    if (ax === 'x') {
+      const nx = p.x + wantX * sp;
+      if (!blocked(nx, p.y, cur, p)) { p.x = nx; movedAxis = 'x'; break; }
+      if (slideInto(p, 'x', wantX, sp, cur)) { movedAxis = 'x'; break; }
+    } else {
+      const ny = p.y + wantY * sp;
+      if (!blocked(p.x, ny, cur, p)) { p.y = ny; movedAxis = 'y'; break; }
+      if (slideInto(p, 'y', wantY, sp, cur)) { movedAxis = 'y'; break; }
+    }
+  }
+  p.moving = movedAxis !== null;
+
+  if (movedAxis === 'x') p.dir = wantX > 0 ? 0 : 2;
+  else if (movedAxis === 'y') p.dir = wantY > 0 ? 1 : 3;
+  else {
+    const ax = (wantX && wantY) ? (p.lastAxis === 'y' ? 'y' : 'x') : order[0];
+    p.dir = ax === 'x' ? (wantX > 0 ? 0 : 2) : (wantY > 0 ? 1 : 3);
+  }
+}
+
+function ownedBombCount(p) {
+  return bombs.filter(b => b.ownerId === p.id).length;
+}
+
+function placeBomb(p) {
+  if (!p || !p.alive) return false;
+  const tx = Math.floor((p.x + TILE / 2) / TILE);
+  const ty = Math.floor((p.y + TILE / 2) / TILE);
+  if (ownedBombCount(p) >= p.maxBombs) return false;
+  if (bombs.some(b => b.tx === tx && b.ty === ty)) return false;
+  if (Level.cell(tx, ty) !== CELL.FLOOR) return false;
+  bombs.push({
+    tx, ty,
+    fuse: p.remote ? 9999 : FUSE_TIME,
+    range: p.range,
+    remote: p.remote,
+    ownerId: p.id,
+  });
+  Sfx.place();
+  return true;
+}
+
+function detonateRemote(p) {
+  if (!p || !p.alive || !p.remote) return false;
+  let any = false;
+  for (const b of bombs) {
+    if (b.ownerId === p.id && b.remote && chainQueue.indexOf(b) === -1) {
+      chainQueue.push(b);
+      any = true;
+    }
+  }
+  if (any) Sfx.place();
+  return any;
+}
+
+function tryBombAction(p) {
+  if (!p || !p.alive) return;
+  if (p.remote && ownedBombCount(p) > 0) {
+    const tx = Math.floor((p.x + TILE / 2) / TILE);
+    const ty = Math.floor((p.y + TILE / 2) / TILE);
+    const canPlace = ownedBombCount(p) < p.maxBombs
+      && !bombs.some(b => b.tx === tx && b.ty === ty)
+      && Level.cell(tx, ty) === CELL.FLOOR;
+    if (!canPlace) { detonateRemote(p); return; }
+  }
+  placeBomb(p);
+}
+
+function killPlayer(p) {
+  if (!p || !p.alive || game.state !== 'playing') return;
+  p.alive = false;
+  p.deathT = 0;
+  p.lives--;
+  p.moving = false;
+  Sfx.die();
+  FX.shake && FX.shake(3, 20);
+  FX.explosion && FX.explosion(p.x + 0.5, p.y + 0.5, true, '#ff8a5a');
+  /* 遥控炸弹随身引爆：重生后 remote 已丢，若不引爆将成为永久路障 */
+  let lost = false;
+  for (let i = bombs.length - 1; i >= 0; i--) {
+    const b = bombs[i];
+    if (b.ownerId === p.id && b.remote && chainQueue.indexOf(b) === -1) {
+      chainQueue.push(b);
+      lost = true;
+    }
+  }
+  if (lost) Sfx.place();
+}
+
+function checkGameOver() {
+  const anyoneLeft = players.some(p => p.alive || p.lives > 0);
+  if (!anyoneLeft) {
+    game.state = 'over';
+    showOverlay('over');
+    Bgm.stop();
+  }
+}
+
+function updatePlayerDeaths(dt) {
+  for (const p of players) {
+    if (p.alive) continue;
+    p.deathT += dt;
+    if (p.deathT > 1.3) {
+      if (p.lives > 0) respawnPlayer(p);
+      else checkGameOver();
+    }
+  }
+}
+
+/* ---------------- 炸弹 & 火焰 ---------------- */
+function addFlame(tx, ty) {
+  if (!flames.some(f => f.tx === tx && f.ty === ty)) flames.push({ tx, ty, t: FLAME_TIME });
+}
+
+function breakBrick(tx, ty, byBomb) {
+  if (Level.cell(tx, ty) !== CELL.BRICK) return;
+  const wasHiddenExit = Level.isExit(tx, ty) && !Level.exit().revealed;
+  Level.removeBrick(tx, ty);
+  if (Render.updateTile) Render.updateTile(tx, ty, CELL.FLOOR);
+  Sfx.kick();
+  if (wasHiddenExit) Sfx.reveal();
+  if (byBomb) game.score += 10;
+  FX.debris && FX.debris(tx + 0.5, ty + 0.5, 6, '#c4693a');
+  const p = Level.pickupAt(tx, ty);
+  if (p) droppedPowerups.push({ tx, ty, type: p });
+}
+
+function onHazardBombed(tx, ty) {
+  const hitExit = Level.isExit(tx, ty) && Level.exit().revealed;
+  const hitItem = droppedPowerups.some(d => d.tx === tx && d.ty === ty);
+  if (!hitExit && !hitItem) return;
+  if (hitItem) {
+    for (let i = droppedPowerups.length - 1; i >= 0; i--)
+      if (droppedPowerups[i].tx === tx && droppedPowerups[i].ty === ty)
+        droppedPowerups.splice(i, 1);
+  }
+  const kind = pickEnemyKind(Math.max(2, game.levelNo));
+  spawnExtraEnemies(kind, MAX_ENEMIES - aliveCount());
+}
+
+function explode(b) {
+  Sfx.boom();
+  FX.shake && FX.shake(4, 16);
+  FX.explosion && FX.explosion(b.tx + 0.5, b.ty + 0.5, false, '#ffb02e');
+  addFlame(b.tx, b.ty);  onHazardBombed(b.tx, b.ty);
+  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  for (const [dx, dy] of dirs) {
+    for (let s = 1; s <= b.range; s++) {
+      const tx = b.tx + dx * s, ty = b.ty + dy * s;
+      if (tx < 0 || ty < 0 || tx >= COLS || ty >= ROWS) break;
+      const c = Level.cell(tx, ty);
+      if (c === CELL.HARD) break;
+      addFlame(tx, ty);
+      onHazardBombed(tx, ty);
+      if (c === CELL.BRICK) {
+        breakBrick(tx, ty, true);
+        break;
+      }
+      const hb = bombs.find(x => x.tx === tx && x.ty === ty);
+      if (hb && bombs.indexOf(hb) !== -1 && chainQueue.indexOf(hb) === -1) {
+        chainQueue.push(hb);
+      }
+    }
+  }
+  const ix = bombs.indexOf(b);
+  if (ix >= 0) bombs.splice(ix, 1);
+}
+
+function flameDamage() {
+  if (!flames.length) return;
+  const hurt = hb => flames.some(f =>
+    rectsOverlap(hb, { x: f.tx * TILE, y: f.ty * TILE, w: TILE, h: TILE }));
+  for (const p of players) {
+    if (p.alive && p.invuln <= 0 && !p.flamePass && hurt(hitbox(p.x, p.y))) killPlayer(p);
+  }
+  for (const e of enemies)
+    if (e.alive && hurt(hitbox(e.x, e.y))) killEnemy(e);
+}
+
+function killEnemy(e) {
+  if (!e.alive) return;
+  e.alive = false;
+  e.dieT = 0;
+  game.score += e.score || 100;
+  Sfx.kill();
+  toast('+' + (e.score || 100), e.x + 0.5, e.y, '#ffe873');
+  FX.explosion && FX.explosion(e.x + 0.5, e.y + 0.5, false, ENEMY[e.kind] ? ENEMY[e.kind].color : '#e84545');
+}
+
+/* ---------------- 敌人 AI ---------------- */
+function enemyPassable(e, d) {
+  const nx = e.tx + DX[d], ny = e.ty + DY[d];
+  if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS) return false;
+  const c = Level.cell(nx, ny);
+  if (c === CELL.HARD) return false;
+  if (c === CELL.BRICK && !e.through) return false;
+  if (bombs.some(b => b.tx === nx && b.ty === ny)) return false;
+  return true;
+}
+
+function nearestAlivePlayer(e) {
+  let best = null, bestD = Infinity;
+  for (const p of alivePlayers()) {
+    const ptx = Math.floor((p.x + TILE / 2) / TILE);
+    const pty = Math.floor((p.y + TILE / 2) / TILE);
+    const d = Math.abs(ptx - e.tx) + Math.abs(pty - e.ty);
+    if (d < bestD) { bestD = d; best = p; }
+  }
+  return best;
+}
+
+function dirTowardPlayer(e) {
+  const p = nearestAlivePlayer(e);
+  if (!p) return e.dir;
+  const ptx = Math.floor((p.x + TILE / 2) / TILE);
+  const pty = Math.floor((p.y + TILE / 2) / TILE);
+  if (e.tx === ptx) return pty > e.ty ? 1 : 3;
+  if (e.ty === pty) return ptx > e.tx ? 0 : 2;
+  if (Math.abs(ptx - e.tx) >= Math.abs(pty - e.ty)) return ptx > e.tx ? 0 : 2;
+  return pty > e.ty ? 1 : 3;
+}
+
+function seesPlayer(e) {
+  const p = nearestAlivePlayer(e);
+  if (!p) return false;
+  const ptx = Math.floor((p.x + TILE / 2) / TILE);
+  const pty = Math.floor((p.y + TILE / 2) / TILE);
+  if (e.tx !== ptx && e.ty !== pty) return false;
+  const dx = Math.sign(ptx - e.tx), dy = Math.sign(pty - e.ty);
+  let x = e.tx, y = e.ty;
+  while (x !== ptx || y !== pty) {
+    x += dx; y += dy;
+    const c = Level.cell(x, y);
+    if (c === CELL.HARD) return false;
+    if (c === CELL.BRICK && !e.through) return false;
+  }
+  return true;
+}
+
+function chooseEnemyDir(e) {
+  const rev = (e.dir + 2) % 4;
+  let dirs = [0, 1, 2, 3].filter(d => enemyPassable(e, d));
+  if (!dirs.length) return e.dir;
+
+  if (e.chase > 0 && seesPlayer(e) && Math.random() < e.chase) {
+    const want = dirTowardPlayer(e);
+    if (dirs.indexOf(want) >= 0) return want;
+  }
+
+  const fwd = dirs.filter(d => d !== rev);
+  if (fwd.length) dirs = fwd;
+  if (dirs.indexOf(e.dir) >= 0 && Math.random() < 0.65) return e.dir;
+  return dirs[Math.floor(Math.random() * dirs.length)];
+}
+
+function updateEnemy(e, dt) {
+  e.t += dt;
+  if (!e.next) {
+    e.dir = chooseEnemyDir(e);
+    if (enemyPassable(e, e.dir)) {
+      e.next = { tx: e.tx + DX[e.dir], ty: e.ty + DY[e.dir] };
+    }
+  }
+  if (e.next) {
+    const cx = e.next.tx * TILE, cy = e.next.ty * TILE;
+    const dx = cx - e.x, dy = cy - e.y;
+    const dist = Math.hypot(dx, dy);
+    const step = e.speed * dt;
+    if (dist <= step) {
+      e.x = cx; e.y = cy;
+      e.tx = e.next.tx; e.ty = e.next.ty;
+      e.next = null;
+    } else {
+      e.x += dx / dist * step;
+      e.y += dy / dist * step;
+    }
+  }
+}
+
+function enemyTouchPlayer() {
+  for (const p of players) {
+    if (!p.alive || p.invuln > 0) continue;
+    const ph = hitbox(p.x, p.y);
+    for (const e of enemies) {
+      if (!e.alive) continue;
+      if (rectsOverlap(ph, hitbox(e.x, e.y))) {
+        killPlayer(p);
+        break;
+      }
+    }
+  }
+}
+
+/* ---------------- 道具 ---------------- */
+function applyPowerup(p, type, tx, ty) {
+  Sfx.pickup();
+  game.score += 50;
+  let text;
+  if (type === 'B') {
+    p.maxBombs = Math.min(p.maxBombs + 1, MAX_BOMBS);
+    text = '炸弹 +1';
+  } else if (type === 'F') {
+    p.range = Math.min(p.range + 1, MAX_RANGE);
+    text = '火力 +1';
+  } else if (type === 'S') {
+    p.speed = Math.min(p.speed + SPEED_STEP, MAX_SPEED);
+    text = '移速 +1';
+  } else if (type === 'R') {
+    p.remote = true;
+    for (const b of bombs) {
+      if (b.ownerId === p.id) { b.remote = true; b.fuse = 9999; }
+    }
+    text = '遥控炸弹！';
+  } else if (type === 'W') {
+    p.wallPass = true;
+    text = '穿墙靴！';
+  } else if (type === 'P') {
+    p.bombPass = true;
+    text = '穿炸弹！';
+  } else if (type === 'V') {
+    p.flamePass = true;
+    text = '防火衣！';
+  } else if (type === 'C') {
+    game.freezeT = Math.max(game.freezeT, CLOCK_TIME);
+    text = '时间冻结！';
+  } else if (type === 'L') {
+    if (p.lives < MAX_LIVES) p.lives++;
+    text = '生命 +1';
+  } else {
+    p.speed = Math.min(p.speed + SPEED_STEP, MAX_SPEED);
+    text = '移速 +1';
+  }
+  toast(text, tx + 0.5, ty, '#7ee0ff');
+  FX.ring && FX.ring(tx + 0.5, ty + 0.5, 0.6);
+}
+
+function checkPickup() {
+  for (const p of alivePlayers()) {
+    const ptx = Math.floor((p.x + TILE / 2) / TILE);
+    const pty = Math.floor((p.y + TILE / 2) / TILE);
+    for (let i = droppedPowerups.length - 1; i >= 0; i--) {
+      const d = droppedPowerups[i];
+      if (d.tx === ptx && d.ty === pty) {
+        applyPowerup(p, d.type, d.tx, d.ty);
+        droppedPowerups.splice(i, 1);
+      }
+    }
+  }
+}
+
+function checkExit() {
+  if (!allEnemiesDead()) return;
+  const ex = Level.exit();
+  if (!ex.revealed) return;
+  for (const p of alivePlayers()) {
+    const ptx = Math.floor((p.x + TILE / 2) / TILE);
+    const pty = Math.floor((p.y + TILE / 2) / TILE);
+    if (ptx !== ex.tx || pty !== ex.ty) continue;
+
+    const bonus = Math.floor(Math.max(0, game.timeLeft) * 2) + 500;
+    game.clearBonus = bonus;
+    game.score += bonus;
+    for (const q of players) {
+      if (q.lives < MAX_LIVES) q.lives++;
+      // 出局玩家过关后给 1 命并带回：下一关 loadLevel 会重建
+    }
+    game.state = 'clear';
+    game.clearT = 0;
+    Sfx.clear();
+    Bgm.stop();
+    FX.text && FX.text(ex.tx + 0.5, ex.ty, '出口！', '#ffe873');
+    return;
+  }
+}
+
+function triggerFrenzy() {
+  if (game.frenzy) return;
+  game.frenzy = true;
+  game.timeLeft = 0;
+  for (const e of enemies) {
+    if (e.alive) { e.alive = false; e.dieT = 0.4; }
+  }
+  spawnExtraEnemies('pontan', PONTAN_COUNT);
+  toast('时间到！', COLS / 2, ROWS / 2 - 1, '#ff6b6b');
+  Sfx.alert();
+}
+
+/* ---------------- 主更新 ---------------- */
+function update(dt) {
+  for (const p of players) {
+    if (p.alive) {
+      const wasMoving = p.moving;
+      const wasX = p.x, wasY = p.y;
+      movePlayer(p, dt);
+      if (p.invuln > 0) p.invuln -= dt;
+      /* 脚步声：移动状态变化或每 0.28s 一步 */
+      p._stepT = (p._stepT || 0) + dt;
+      if (p.moving && Math.hypot(p.x - wasX, p.y - wasY) > 0.01 && p._stepT > 0.28) {
+        p._stepT = 0;
+        Sfx.step();
+      }
+      if (!wasMoving && p.moving) p._stepT = 0.22;
+    }
+  }
+  updatePlayerDeaths(dt);
+  if (game.state !== 'playing') return;
+
+  if (!game.frenzy) {
+    game.timeLeft -= dt;
+    if (game.timeLeft <= 0) triggerFrenzy();
+  }
+  if (game.freezeT > 0) game.freezeT -= dt;
+
+  // 临近结束切紧急 BGM
+  if (!game.frenzy && game.timeLeft <= 30) Bgm.play('urgent');
+  else if (!game.frenzy) Bgm.play('play');
+
+  for (const b of bombs.slice()) {
+    if (b.remote) continue;
+    b.fuse -= dt;
+    if (b.fuse <= 0) chainQueue.push(b);
+  }
+  while (chainQueue.length) {
+    const b = chainQueue.shift();
+    if (bombs.indexOf(b) === -1) continue;
+    explode(b);
+  }
+
+  for (const f of flames) f.t -= dt;
+  flames = flames.filter(f => f.t > 0);
+  flameDamage();
+  if (game.state !== 'playing') return;
+
+  for (const e of enemies) {
+    if (e.alive) {
+      if (game.freezeT <= 0) updateEnemy(e, dt);
+    } else if (e.dieT < 0.4) e.dieT += dt;
+  }
+  // 去掉已播完死亡动画的死体，但若全灭则留一只占位，保证可踩门过关
+  {
+    const livingOrAnim = enemies.filter(e => e.alive || e.dieT < 0.4);
+    if (livingOrAnim.length > 0) enemies = livingOrAnim;
+    else if (enemies.length > 0) enemies = [{ ...enemies[0], alive: false, dieT: 0.4 }];
+  }
+
+  enemyTouchPlayer();
+  if (game.state !== 'playing') return;
+
+  checkPickup();
+  checkExit();
+}
+
+function updateClear(dt) {
+  game.clearT += dt;
+  if (game.clearT > 2.4) {
+    game.levelNo++;
+    // 过关：出局玩家若已有补命，新关重生
+    for (const p of players) {
+      if (!p.alive && p.lives > 0) p.alive = true;
+    }
+    loadLevel(false, true);
+    game.state = 'playing';
+    Bgm.play('play');
+  }
+}
+
+/* ================= 渲染（调用 3D 层） ================= */
+function render() {
+  const t = game.time;
+  if (game.state === 'title' || game.state === 'over') {
+    if (Render.drawMenuBg) Render.drawMenuBg(t);
+    FX.update && FX.update();
+    return;
+  }
+  // paused：战场静止渲染（不转相机）；clear 沿用战斗视角 + 过关横幅
+  const off = game.state === 'paused'
+    ? { x: 0, y: 0 }
+    : (FX.shakeOffset ? FX.shakeOffset() : { x: 0, y: 0 });
+  if (Render.beginFrame) Render.beginFrame(off);
+
+  const ex = Level.exit();
+  if (Render.drawExit) Render.drawExit(ex.tx, ex.ty, ex.revealed, allEnemiesDead(), t);
+
+  if (Render.drawPowerup) {
+    for (const d of droppedPowerups) Render.drawPowerup(d.type, d.tx, d.ty, t);
+  }
+  if (Render.drawEnemyEntity) {
+    for (const e of enemies) Render.drawEnemyEntity(e, { frozen: game.freezeT > 0 }, t);
+  }
+  if (Render.drawBombEntity) {
+    for (const b of bombs) Render.drawBombEntity(b, t);
+  }
+  if (Render.drawFlame) {
+    for (const f of flames) Render.drawFlame(f.tx, f.ty, f.t / FLAME_TIME, t);
+  }
+  if (Render.drawPlayerEntity) {
+    for (const p of players) Render.drawPlayerEntity(p, { frozen: game.freezeT > 0 }, t);
+  }
+
+  if (Render.endFrame) Render.endFrame(t);
+  FX.update && FX.update();
+}
+
+/* ---------------- 结算横幅 / 冻结遮罩（DOM） ---------------- */
+let bannerCache = '';
+function updateBanners() {
+  if (banner) {
+    if (game.state === 'clear') {
+      const s = game.levelNo + '|' + game.clearBonus;
+      if (s !== bannerCache) {
+        bannerCache = s;
+        banner.classList.remove('hidden');
+        banner.innerHTML =
+          '<div class="banner-title">第 ' + game.levelNo + ' 关完成！</div>' +
+          '<div class="banner-sub">通关奖励 +' + game.clearBonus + '</div>';
+      }
+    } else if (bannerCache) {
+      bannerCache = '';
+      banner.classList.add('hidden');
+    }
+  }
+  if (freezeFx) {
+    const on = game.freezeT > 0 && game.state === 'playing';
+    freezeFx.classList.toggle('hidden', !on);
+    if (on) {
+      freezeFx.textContent = '冻结 ' + Math.ceil(game.freezeT) + 's';
+    }
+  }
+}
+
+/* ---------------- HUD ---------------- */
+let hudCache = '';
+function updateHud() {
+  const tLeft = Math.max(0, Math.ceil(game.timeLeft));
+  const p1 = players[0];
+  const p2 = players[1];
+  const spec = p => {
+    if (!p) return '';
+    const bits = [];
+    if (p.remote) bits.push('R');
+    if (p.wallPass) bits.push('W');
+    if (p.bombPass) bits.push('P');
+    if (p.flamePass) bits.push('V');
+    return bits.join('') || '—';
+  };
+  const s = [
+    game.score, game.levelNo, tLeft, game.mode, Math.ceil(game.freezeT),
+    Bgm.getMuted() ? 1 : 0,
+    p1 ? [p1.lives, p1.maxBombs, p1.range, spec(p1)].join(',') : '',
+    p2 ? [p2.lives, p2.maxBombs, p2.range, spec(p2)].join(',') : '',
+  ].join('|');
+  if (s === hudCache) return;
+  hudCache = s;
+
+  $('score').textContent = game.score;
+  $('level').textContent = game.levelNo;
+  const timeEl = $('time');
+  if (timeEl) {
+    timeEl.textContent = tLeft;
+    timeEl.style.color = tLeft <= 30 || game.frenzy ? '#ff6b6b' : '';
+  }
+  const muteEl = $('mute');
+  if (muteEl) muteEl.textContent = Bgm.getMuted() ? '关' : '开';
+
+  const fillPlayerHud = (prefix, p) => {
+    const livesEl = $(prefix + '-lives');
+    const bombsEl = $(prefix + '-bombs');
+    const rangeEl = $(prefix + '-range');
+    const remoteEl = $(prefix + '-remote');
+    if (!livesEl) return;
+    if (!p) {
+      livesEl.textContent = '';
+      if (bombsEl) bombsEl.textContent = '';
+      if (rangeEl) rangeEl.textContent = '';
+      if (remoteEl) remoteEl.textContent = '—';
+      return;
+    }
+    livesEl.textContent = '❤'.repeat(Math.max(0, p.lives)) || '—';
+    if (bombsEl) bombsEl.textContent = p.maxBombs;
+    if (rangeEl) rangeEl.textContent = p.range;
+    if (remoteEl) remoteEl.textContent = spec(p);
+  };
+
+  fillPlayerHud('p1', p1);
+  fillPlayerHud('p2', p2);
+
+  const p2block = $('hud-p2');
+  if (p2block) p2block.style.display = game.mode === '2p' ? '' : 'none';
+}
+
+/* ---------------- 遮罩 ---------------- */
+function showOverlay(kind) {
+  overlay.classList.remove('hidden');
+  const dual = ovBtn2;
+  if (kind === 'title') {
+    ovTitle.textContent = '💣 炸弹人 3D';
+    ovText.innerHTML =
+      'P1：方向键移动 · 空格/J 放炸弹 · K 引爆<br>' +
+      'P2：WASD 移动 · F 放炸弹 · G 引爆<br>' +
+      '道具：B炸弹 F火力 S移速 R遥控 W穿墙 P穿弹 V防火 C时钟 L生命<br>' +
+      '消灭全部敌人后踩<strong>出口门</strong>过关 · <strong>M</strong> 静音';
+    ovBtn.textContent = '单人游戏';
+    if (dual) {
+      dual.style.display = '';
+      dual.textContent = '双人合作';
+    }
+    Bgm.play('title');
+  } else if (kind === 'over') {
+    ovTitle.textContent = '游戏结束';
+    ovText.innerHTML = '最终得分 <b>' + game.score + '</b><br>到达关卡 ' + game.levelNo;
+    ovBtn.textContent = '再来一局';
+    if (dual) {
+      dual.style.display = '';
+      dual.textContent = '双人再来';
+    }
+    Bgm.play('title');
+  } else if (kind === 'paused') {
+    ovTitle.textContent = '已暂停';
+    ovText.innerHTML = '按 P 或点击按钮继续 · M 静音';
+    ovBtn.textContent = '继续';
+    if (dual) dual.style.display = 'none';
+  }
+}
+function hideOverlay() { overlay.classList.add('hidden'); }
+
+function startGame(mode) {
+  Sfx.start();
+  game.mode = mode === '2p' ? '2p' : '1p';
+  game.score = 0;
+  game.levelNo = 1;
+  loadLevel(true);
+  hideOverlay();
+  game.state = 'playing';
+  Bgm.play('play');
+  hudCache = '';
+  updateHud();
+}
+
+function togglePause() {
+  if (game.state === 'playing') {
+    game.state = 'paused';
+    showOverlay('paused');
+  } else if (game.state === 'paused') {
+    game.state = 'playing';
+    hideOverlay();
+    Bgm.play(game.timeLeft <= 30 && !game.frenzy ? 'urgent' : 'play');
+  }
+}
+
+/* ---------------- 输入 ---------------- */
+function playerForBombKey(k) {
+  if (k === ' ' || k === 'j') return players[0];
+  if (k === 'f') return players[1] || (game.mode === '1p' ? null : null);
+  return null;
+}
+function playerForDetonateKey(k) {
+  if (k === 'k') return players[0];
+  if (k === 'g') return players[1];
+  return null;
+}
+
+function onKeyDown(e) {
+  const k = e.key.toLowerCase();
+  if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) e.preventDefault();
+  Sfx.unlock();
+  keys[k] = true;
+
+  if (players[0]) {
+    if (k === 'arrowleft' || k === 'arrowright') players[0].lastAxis = 'x';
+    if (k === 'arrowup' || k === 'arrowdown') players[0].lastAxis = 'y';
+    if (game.mode === '1p') {
+      if (k === 'a' || k === 'd') players[0].lastAxis = 'x';
+      if (k === 'w' || k === 's') players[0].lastAxis = 'y';
+    }
+  }
+  if (players[1] && game.mode === '2p') {
+    if (k === 'a' || k === 'd') players[1].lastAxis = 'x';
+    if (k === 'w' || k === 's') players[1].lastAxis = 'y';
+  }
+
+  if (k === 'p') togglePause();
+  if (k === 'm') {
+    Bgm.toggleMute();
+    hudCache = '';
+    updateHud();
+  }
+
+  if (game.state === 'playing') {
+    const bomber = playerForBombKey(k);
+    if (bomber && bomber.alive) {
+      if (!bomber.bombKeyLatch) {
+        bomber.bombKeyLatch = true;
+        tryBombAction(bomber);
+      }
+    }
+    const deton = playerForDetonateKey(k);
+    if (deton) detonateRemote(deton);
+  }
+
+  if (k === 'enter' && (game.state === 'title' || game.state === 'over')) startGame(game.mode || '1p');
+  if (k === ' ' && game.state === 'title') startGame('1p');
+  if (k === '2' && (game.state === 'title' || game.state === 'over')) startGame('2p');
+  if (k === '1' && (game.state === 'title' || game.state === 'over')) startGame('1p');
+}
+
+function onKeyUp(e) {
+  const k = e.key.toLowerCase();
+  keys[k] = false;
+  if ((k === ' ' || k === 'j') && players[0]) players[0].bombKeyLatch = false;
+  if (k === 'f' && players[1]) players[1].bombKeyLatch = false;
+}
+
+function onBlur() {
+  keys = {};
+  for (const p of players) p.bombKeyLatch = false;
+  if (game.state === 'playing') togglePause();
+}
+
+function bindEvents() {
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', onBlur);
+
+  ovBtn.addEventListener('click', () => {
+    Sfx.unlock();
+    if (game.state === 'paused') togglePause();
+    else startGame('1p');
+  });
+  if (ovBtn2) {
+    ovBtn2.addEventListener('click', () => {
+      Sfx.unlock();
+      if (game.state === 'paused') return;
+      startGame('2p');
+    });
+  }
+
+  /* 触屏按钮（仅 P1） */
+  document.querySelectorAll('#touch [data-k]').forEach(btn => {
+    const k = btn.dataset.k;
+    const down = e => {
+      e.preventDefault();
+      Sfx.unlock();
+      keys[k] = true;
+      if (players[0]) {
+        if (k === 'arrowleft' || k === 'arrowright') players[0].lastAxis = 'x';
+        if (k === 'arrowup' || k === 'arrowdown') players[0].lastAxis = 'y';
+      }
+    };
+    const up = e => { e.preventDefault(); keys[k] = false; };
+    btn.addEventListener('pointerdown', down);
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointercancel', up);
+    btn.addEventListener('pointerleave', up);
+  });
+  const tBomb = document.getElementById('t-bomb');
+  if (tBomb) {
+    tBomb.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      Sfx.unlock();
+      if (game.state === 'playing' && players[0]) tryBombAction(players[0]);
+    });
+  }
+  const tDet = document.getElementById('t-detonate');
+  if (tDet) {
+    tDet.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      Sfx.unlock();
+      if (game.state === 'playing' && players[0]) detonateRemote(players[0]);
+    });
+  }
+}
+
+/* ---------------- 主循环（固定时间步） ---------------- */
+let last = 0;
+let acc = 0;
+function loop(now) {
+  requestAnimationFrame(loop);
+  let dt = now - last;
+  if (dt > 100) dt = 100;
+  if (dt < 0) dt = 0;
+  last = now;
+  game.time += dt / 1000;
+
+  acc += dt;
+  let steps = 0;
+  const tickSec = TICK_MS / 1000;
+  while (acc >= TICK_MS && steps < MAX_TICK_STEPS) {
+    acc -= TICK_MS;
+    steps++;
+    if (game.state === 'playing') update(tickSec);
+    else if (game.state === 'clear') updateClear(tickSec);
+  }
+  if (acc >= TICK_MS) acc = 0; // 防堆积
+
+  Bgm.tick(dt / 1000);
+  render();
+  updateHud();
+  updateBanners();
+}
+
+/* ---------------- 启动（由 main.js 在 Three.js 场景就绪后调用） ---------------- */
+function init() {
+  if (window.Render && Render.init) Render.init();
+  bindEvents();
+  loadLevel(true);
+  game.state = 'title';
+  showOverlay('title');
+  last = performance.now();
+  requestAnimationFrame(loop);
+}
+
+const Game = {
+  init,
+  startGame,
+  togglePause,
+  debug: () => ({
+    get state() { return game.state; },
+    get mode() { return game.mode; },
+    get score() { return game.score; },
+    get levelNo() { return game.levelNo; },
+    get timeLeft() { return game.timeLeft; },
+    get frenzy() { return game.frenzy; },
+    get freezeT() { return game.freezeT; },
+    get players() { return players; },
+    get enemies() { return enemies; },
+    get bombs() { return bombs; },
+    get flames() { return flames; },
+    get powerups() { return droppedPowerups; },
+    get keys() { return keys; },
+    placeBomb,
+    detonateRemote,
+    tryBombAction,
+    killPlayer,
+    applyPowerup,
+    update,
+    updateClear,
+    loadLevel,
+  }),
+};

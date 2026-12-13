@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <meta name="description" content="炸弹人 3D · Three.js 立体重制：单人 / 双人合作、遥控炸弹、穿墙穿弹防火、时钟冻结、5 种敌人、出口门过关">
+  <meta name="theme-color" content="#10160e">
+  <title>炸弹人 3D · BOMBER STEREO</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='18' fill='%230a0f0a'/%3E%3Ccircle cx='50' cy='56' r='26' fill='%232b2b33'/%3E%3Ccircle cx='42' cy='48' r='8' fill='rgba(255,255,255,0.5)'/%3E%3Cpath d='M50 30 Q56 20 66 24' stroke='%237a5230' stroke-width='5' fill='none'/%3E%3Ccircle cx='68' cy='24' r='6' fill='%23ffb02e'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="wrap">
+    <div id="hud">
+      <div class="hud-item">得分<b id="score">0</b></div>
+      <div class="hud-item">关卡<b id="level">1</b></div>
+      <div class="hud-item">时间<b id="time">200</b></div>
+      <div class="hud-item">音效<b id="mute">开</b></div>
+      <div class="hud-player" id="hud-p1">
+        <span class="hud-tag">P1</span>
+        <div class="hud-item">生命<b id="p1-lives">❤❤❤</b></div>
+        <div class="hud-item">炸弹<b id="p1-bombs">1</b></div>
+        <div class="hud-item">火力<b id="p1-range">1</b></div>
+        <div class="hud-item">特技<b id="p1-remote">—</b></div>
+      </div>
+      <div class="hud-player" id="hud-p2" style="display:none">
+        <span class="hud-tag hud-tag-p2">P2</span>
+        <div class="hud-item">生命<b id="p2-lives">❤❤❤</b></div>
+        <div class="hud-item">炸弹<b id="p2-bombs">1</b></div>
+        <div class="hud-item">火力<b id="p2-range">1</b></div>
+        <div class="hud-item">特技<b id="p2-remote">—</b></div>
+      </div>
+    </div>
+
+    <div id="stage">
+      <div id="board-wrap">
+        <canvas id="board" class="webgl-board"></canvas>
+        <div id="banner" class="hidden"></div>
+        <div id="freeze-fx" class="hidden"></div>
+        <div id="overlay">
+          <div class="panel" id="overlay-panel">
+            <h1 id="ov-title">💣 炸弹人 3D</h1>
+            <p id="ov-text"></p>
+            <div class="ov-actions">
+              <button id="ov-btn">单人游戏</button>
+              <button id="ov-btn-2" class="btn-alt">双人合作</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="tips">
+      <span>🚪 清敌后踩出口门过关</span>
+      <span>P1 空格/J · K　P2 F · G</span>
+      <span>🆕 W穿墙 P穿弹 V防火 C时钟 L生命</span>
+      <span>M 静音</span>
+      <span>⚠️ 勿炸出口/道具</span>
+    </div>
+  </div>
+
+  <div id="touch">
+    <div id="dpad">
+      <button data-k="arrowup"    style="grid-column:2;grid-row:1" aria-label="上">▲</button>
+      <button data-k="arrowleft"  style="grid-column:1;grid-row:2" aria-label="左">◀</button>
+      <button data-k="arrowdown"  style="grid-column:2;grid-row:3" aria-label="下">▼</button>
+      <button data-k="arrowright" style="grid-column:3;grid-row:2" aria-label="右">▶</button>
+    </div>
+    <div id="tact">
+      <button id="t-detonate" aria-label="引爆">💥</button>
+      <button id="t-bomb" aria-label="炸弹">💣</button>
+    </div>
+  </div>
+
+  <script src="lib/three.min.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/level.js"></script>
+  <script src="js/levelmap.js"></script>
+  <script src="js/bombers3d.js"></script>
+  <script src="js/effects3d.js"></script>
+  <script src="js/hud3d.js"></script>
+  <script src="js/game.js"></script>
+  <script src="js/scene.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
