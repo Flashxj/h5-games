@@ -45,15 +45,36 @@ const Scene3D = (() => {
     renderer.setClearColor(0x6e8a4e, 1);
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x8aa070, 0.014);
+    scene.fog = new THREE.FogExp2(0x8aa070, 0.010);
 
-    // ---- 相机（按地图尺寸自适应：俯视斜角，长边对齐视野） ----
-    const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 160);
-    const camSpan = Math.max(W, H);
-    const camHome = new THREE.Vector3(W / 2, camSpan * 1.05, H / 2 + camSpan * 0.78);
-    camera.position.copy(camHome);
-    camera.lookAt(CENTER);
+    // ---- 相机（俯视斜角 + 整图精确取景：场地恰好铺满画布，窗口缩放自动重取景） ----
+    const camera = new THREE.PerspectiveCamera(CAM_FOV, 1, 0.1, 160);
+    const camSpan = Math.max(W, H);   // 整图跨度：仅供菜单巡航与阴影范围
     camera.up.set(0, 1, 0);
+
+    // 相机方向（从注视点指向相机）：沿用原俯角；距离 camDist 按画面精确反解
+    const camDir = new THREE.Vector3(0, CAM_PITCH_H_K, CAM_PITCH_BK_K).normalize();
+    let camDist = camSpan * 1.3;            // 初始猜测，fitCamera() 校正
+    const _projV = new THREE.Vector3();
+
+    /** 反解取景距离：投影地图四角到 NDC，等比缩放距离使外接矩形 ≤ CAM_FILL，迭代收敛 */
+    function fitCamera() {
+      const corners = [[0, 0], [W, 0], [0, H], [W, H]];
+      for (let i = 0; i < 3; i++) {
+        camera.position.copy(CENTER).addScaledVector(camDir, camDist);
+        camera.lookAt(CENTER);
+        camera.updateMatrixWorld();
+        let ext = 0;
+        for (const [x, z] of corners) {
+          _projV.set(x, 0, z).project(camera);
+          ext = Math.max(ext, Math.abs(_projV.x), Math.abs(_projV.y));
+        }
+        if (ext < 1e-4) break;
+        camDist = Math.max(CAM_DIST_MIN, Math.min(CAM_DIST_MAX, camDist * ext / CAM_FILL));
+      }
+      camera.position.copy(CENTER).addScaledVector(camDir, camDist);
+      camera.lookAt(CENTER);
+    }
 
     // ---- 天空穹顶 ----
     const skyGeo = new THREE.SphereGeometry(90, 24, 12);
@@ -572,13 +593,15 @@ const Scene3D = (() => {
 
     let animT = 0;
 
-    /** 玩家 / 敌人通用姿态更新（脚步交替 + 朝向） */
+    /** 玩家 / 敌人通用姿态更新（脚步交替 + 手臂反向摆动 + 朝向） */
     function syncBiped(mesh, x, y, dir, moving, alpha, t) {
       mesh.position.set(x + 0.5, 0, y + 0.5);
       mesh.rotation.y = Bombers3D.yawFromDir(dir);
       const step = moving ? Math.sin(t * 12) * 0.05 : 0;
       if (mesh.userData.footL) mesh.userData.footL.position.z = -0.02 + step;
       if (mesh.userData.footR) mesh.userData.footR.position.z = -0.02 - step;
+      if (mesh.userData.handL) mesh.userData.handL.position.z = mesh.userData.handLz - step;
+      if (mesh.userData.handR) mesh.userData.handR.position.z = mesh.userData.handRz + step;
       if (moving) mesh.position.y = Math.abs(Math.sin(t * 12)) * 0.03;
       mesh.visible = alpha > 0.02;
       if (mesh.material) mesh.material.opacity = 1;
@@ -623,6 +646,18 @@ const Scene3D = (() => {
         const wallAlpha = ent.wallPass ? 0.72 : 1;
         syncBiped(mesh, ent.x, ent.y, ent.dir, ent.moving, alpha * wallAlpha, animT);
         setMeshOpacity(mesh, alpha * wallAlpha);
+        // 星星无敌：金色脉动发光
+        const starred = ent.starT > 0;
+        if (mesh.userData._star !== starred) {
+          mesh.userData._star = starred;
+          for (const m of (mesh.userData.flashMats || [])) {
+            m.emissive.setHex(starred ? 0xffd23f : 0x000000);
+          }
+        }
+        if (starred) {
+          const glow = 0.55 + 0.35 * Math.sin(animT * 10);
+          for (const m of mesh.userData.flashMats) m.emissiveIntensity = glow;
+        }
       }
       playerPool.forEach((mesh, key) => {
         if (!mesh.userData._active) mesh.visible = false;
@@ -677,9 +712,9 @@ const Scene3D = (() => {
         if (!mesh.userData._active) mesh.visible = false;
       });
 
-      // 炸弹（脉动 + 火花闪烁）
+      // 炸弹（脉动 + 火花闪烁；被踢滑行时按实时位置渲染）
       for (const ent of pendingBombs) {
-        const key = ent.tx + ',' + ent.ty;
+        const key = entKey(ent);   // 滑行中 tx/ty 会变，改用稳定实体键
         let mesh = bombPool.get(key);
         const remote = !!ent.remote;
         if (!mesh || mesh.userData.remote !== remote) {
@@ -693,7 +728,9 @@ const Scene3D = (() => {
         const urgent = !ent.remote && ent.fuse < 0.7;
         const pulse = urgent ? 1 + 0.12 * Math.sin(animT * 30) : 1 + 0.04 * Math.sin(animT * 6);
         mesh.scale.set(pulse, pulse, pulse);
-        mesh.position.set(ent.tx + 0.5, 0, ent.ty + 0.5);
+        const px = ent.bx != null ? ent.bx : ent.tx;
+        const pz = ent.by != null ? ent.by : ent.ty;
+        mesh.position.set(px + 0.5, 0, pz + 0.5);
         const spark = mesh.userData.spark;
         if (spark) {
           const blink = 0.4 + 0.6 * Math.abs(Math.sin(animT * (remote ? 8 : 20)));
@@ -761,6 +798,7 @@ const Scene3D = (() => {
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      fitCamera();   // 宽高比变化时重新取景，整图始终铺满画布
       hud.setSize(w, h);
     }
 
@@ -779,11 +817,9 @@ const Scene3D = (() => {
         flushEntities();
         flushFlames();
         animT += 0.0167;
-        camera.position.set(
-          camHome.x + shakeOff.x * 8,
-          camHome.y,
-          camHome.z + shakeOff.y * 8
-        );
+        camera.position.copy(CENTER).addScaledVector(camDir, camDist);
+        camera.position.x += shakeOff.x * 8;
+        camera.position.z += shakeOff.y * 8;
         camera.lookAt(CENTER.x + shakeOff.x * 2, 0.2, CENTER.z + shakeOff.y * 2);
         renderer.render(scene, camera);
         hud.render(camera, FX.getTexts());

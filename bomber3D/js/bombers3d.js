@@ -36,7 +36,8 @@ const Bombers3D = (() => {
     return m;
   }
 
-  /* ---------- 玩家（白身体 + 蓝帽檐 + 手脚，帧动画由姿态数据驱动） ---------- */
+  /* ---------- 玩家（经典炸弹人造型：蛋形头身 + 粉脸 + 头盔 + 腰带 + 手套圆靴） ----------
+     帧动画由姿态数据驱动：footL/footR 前后交替、handL/handR 反向摆动 */
   function makePlayerMesh(id, remote) {
     const g = new THREE.Group();
     const hatColor = remote
@@ -49,30 +50,68 @@ const Bombers3D = (() => {
     const bodyMat = mat(COLORS.body);
     const hatMat = mat(hatColor);
     const darkMat = mat(COLORS.bodyDark);
+    const hatDarkMat = mat(hatDark);   // 帽檐滚边（hatDark 是色值数字，必须包成材质）
     const footMat = mat(hatDark);
+    const faceMat = mat(0xf6c4b0);                                       // 粉肤面部
+    const eyeMat = mat(0x1b2030);
+    const gloveMat = mat(COLORS.body);
+    const goldMat = mat(0xffd23f, { emissive: 0x8a6210, emissiveIntensity: 0.35 });
 
-    // 身体（球）
-    const body = addMesh(g, new THREE.SphereGeometry(0.28, 20, 16), bodyMat, 0, 0.32, 0);
-    body.scale.y = 1.05;
-    // 帽顶（半球）+ 帽檐（薄盒）
-    addMesh(g, new THREE.SphereGeometry(0.285, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), hatMat, 0, 0.38, 0);
-    addMesh(g, new THREE.BoxGeometry(0.58, 0.09, 0.58), hatMat, 0, 0.38, 0);
-    // 遥控形态天线
+    // 头身一体（蛋形白球，纵向略拉长）
+    const body = addMesh(g, new THREE.SphereGeometry(0.30, 24, 18), bodyMat, 0, 0.34, 0);
+    body.scale.set(0.98, 1.06, 0.94);
+
+    // 面部（粉肤色椭圆盘，凸出蛋形头身前侧）+ 双眼（竖椭圆，浮出面部表面）
+    const face = addMesh(g, new THREE.SphereGeometry(0.185, 20, 14), faceMat, 0, 0.30, 0.19);
+    face.scale.set(1.05, 0.95, 0.62);
+    const eyeL = addMesh(g, new THREE.SphereGeometry(0.038, 10, 8), eyeMat, -0.066, 0.335, 0.30);
+    const eyeR = addMesh(g, new THREE.SphereGeometry(0.038, 10, 8), eyeMat, 0.066, 0.335, 0.30);
+    eyeL.scale.set(1, 1.5, 0.6);
+    eyeR.scale.set(1, 1.5, 0.6);
+
+    // 头盔：半球盔体 + 帽檐 + 沿上暗色滚边 + 金色顶扣
+    const dome = addMesh(g, new THREE.SphereGeometry(0.30, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2), hatMat, 0, 0.42, 0);
+    dome.scale.set(0.99, 1.0, 0.95);
+    addMesh(g, new THREE.BoxGeometry(0.60, 0.085, 0.56), hatMat, 0, 0.425, 0);
+    addMesh(g, new THREE.BoxGeometry(0.615, 0.032, 0.575), hatDarkMat, 0, 0.395, 0);
+    addMesh(g, new THREE.SphereGeometry(0.055, 10, 8), goldMat, 0, 0.725, 0);
+
+    // 腰带（暗色环带 + 金色扣）
+    addMesh(g, new THREE.CylinderGeometry(0.252, 0.262, 0.065, 20), darkMat, 0, 0.155, 0);
+    addMesh(g, new THREE.BoxGeometry(0.10, 0.055, 0.045), goldMat, 0, 0.155, 0.245);
+
+    // 手臂（暗色短柱）+ 白手套（行走时前后摆动）
+    const armL = addMesh(g, new THREE.CylinderGeometry(0.042, 0.05, 0.16, 8), darkMat, -0.295, 0.27, 0.02);
+    armL.rotation.z = -0.55;
+    const armR = addMesh(g, new THREE.CylinderGeometry(0.042, 0.05, 0.16, 8), darkMat, 0.295, 0.27, 0.02);
+    armR.rotation.z = 0.55;
+    const handL = addMesh(g, new THREE.SphereGeometry(0.085, 12, 10), gloveMat, -0.365, 0.20, 0.04);
+    const handR = addMesh(g, new THREE.SphereGeometry(0.085, 12, 10), gloveMat, 0.365, 0.20, 0.04);
+
+    // 圆靴（压扁椭圆球，行走时前后交替）
+    const footL = addMesh(g, new THREE.SphereGeometry(0.10, 12, 10), footMat, -0.13, 0.07, -0.02);
+    footL.scale.set(1.0, 0.62, 1.35);
+    const footR = addMesh(g, new THREE.SphereGeometry(0.10, 12, 10), footMat, 0.13, 0.07, -0.02);
+    footR.scale.set(1.0, 0.62, 1.35);
+
+    // 背后炸弹瓶（横置小罐，扣在背上）
+    const pack = addMesh(g, new THREE.CylinderGeometry(0.085, 0.085, 0.17, 12), footMat, 0, 0.36, -0.26);
+    pack.rotation.x = Math.PI / 2;
+
+    // 遥控形态：头盔天线 + 红色信号灯
     if (remote) {
-      addMesh(g, new THREE.CylinderGeometry(0.015, 0.015, 0.22, 6), darkMat, 0.1, 0.62, 0);
-      addMesh(g, new THREE.SphereGeometry(0.045, 8, 6), mat(0xff5a5a, { emissive: 0xff5a5a, emissiveIntensity: 0.9 }), 0.1, 0.74, 0);
+      addMesh(g, new THREE.CylinderGeometry(0.015, 0.015, 0.20, 6), darkMat, 0.10, 0.81, 0);
+      addMesh(g, new THREE.SphereGeometry(0.045, 8, 6), mat(0xff5a5a, { emissive: 0xff5a5a, emissiveIntensity: 0.9 }), 0.10, 0.93, 0);
     }
-    // 手（两侧小球）
-    addMesh(g, new THREE.SphereGeometry(0.08, 10, 8), mat(COLORS.body), -0.34, 0.3, 0.05);
-    addMesh(g, new THREE.SphereGeometry(0.08, 10, 8), mat(COLORS.body), 0.34, 0.3, 0.05);
-    // 脚（两块椭圆盒，动画中上下交替）
-    const footL = addMesh(g, new THREE.BoxGeometry(0.16, 0.1, 0.22), footMat, -0.13, 0.05, 0);
-    const footR = addMesh(g, new THREE.BoxGeometry(0.16, 0.1, 0.22), footMat, 0.13, 0.05, 0);
 
     g.userData.footL = footL;
     g.userData.footR = footR;
+    g.userData.handL = handL;
+    g.userData.handR = handR;
+    g.userData.handLz = handL.position.z;
+    g.userData.handRz = handR.position.z;
     g.userData.bodyMats = [bodyMat, hatMat];
-    g.userData.flashMats = [bodyMat, hatMat, footMat];
+    g.userData.flashMats = [bodyMat, hatMat, footMat, faceMat];
     return g;
   }
 
@@ -226,6 +265,55 @@ const Bombers3D = (() => {
       c.bezierCurveTo(s * 0.84, s * 0.52, s * 0.68, s * 0.24, s / 2, s * 0.42);
       c.bezierCurveTo(s * 0.32, s * 0.24, s * 0.16, s * 0.52, s / 2, s * 0.78);
       c.fill();
+    },
+    K: (c, s) => { // 拳套（红色拳锋 + 冲击线）
+      c.strokeStyle = '#2b2b33';
+      c.lineWidth = s * 0.05;
+      for (let i = 0; i < 3; i++) {
+        const y = s * (0.34 + i * 0.16);
+        c.beginPath(); c.moveTo(s * 0.14, y); c.lineTo(s * 0.32, y); c.stroke();
+      }
+      c.fillStyle = '#e84545';
+      c.beginPath(); c.arc(s * 0.58, s * 0.5, s * 0.20, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#f6c4b0';
+      c.beginPath(); c.arc(s * 0.66, s * 0.40, s * 0.075, 0, Math.PI * 2); c.fill();
+    },
+    X: (c, s) => { // 穿刺弹（炸弹 + 贯穿箭头）
+      c.fillStyle = '#2b2b33';
+      c.beginPath(); c.arc(s * 0.44, s * 0.60, s * 0.19, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = '#7ee0ff'; c.lineWidth = s * 0.055;
+      c.beginPath(); c.moveTo(s * 0.18, s * 0.30); c.lineTo(s * 0.76, s * 0.30); c.stroke();
+      c.fillStyle = '#7ee0ff';
+      c.beginPath();
+      c.moveTo(s * 0.84, s * 0.30); c.lineTo(s * 0.68, s * 0.21); c.lineTo(s * 0.68, s * 0.39);
+      c.closePath(); c.fill();
+    },
+    I: (c, s) => { // 无敌星星（五角星 + 表情）
+      const pts = 5, R = s * 0.30, r = s * 0.13;
+      c.fillStyle = '#ffd23f';
+      c.beginPath();
+      for (let i = 0; i < pts * 2; i++) {
+        const a = -Math.PI / 2 + (i * Math.PI) / pts;
+        const rad = i % 2 ? r : R;
+        const px = s / 2 + Math.cos(a) * rad, py = s * 0.52 + Math.sin(a) * rad;
+        if (i) c.lineTo(px, py); else c.moveTo(px, py);
+      }
+      c.closePath(); c.fill();
+      c.fillStyle = '#2b2b33';
+      c.beginPath(); c.arc(s * 0.44, s * 0.50, s * 0.026, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.arc(s * 0.56, s * 0.50, s * 0.026, 0, Math.PI * 2); c.fill();
+    },
+    G: (c, s) => { // 金币
+      const grad = c.createLinearGradient(s * 0.28, 0, s * 0.72, 0);
+      grad.addColorStop(0, '#ffdf6e'); grad.addColorStop(0.5, '#ffc93c'); grad.addColorStop(1, '#e8a51c');
+      c.fillStyle = grad;
+      c.beginPath(); c.arc(s / 2, s / 2, s * 0.26, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = '#a8781c'; c.lineWidth = s * 0.04;
+      c.beginPath(); c.arc(s / 2, s / 2, s * 0.26, 0, Math.PI * 2); c.stroke();
+      c.fillStyle = '#a8781c';
+      c.font = 'bold ' + (s * 0.3) + 'px sans-serif';
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText('G', s / 2, s * 0.53);
     },
   };
 

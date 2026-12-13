@@ -44,12 +44,17 @@ let droppedPowerups = [];
 let chainQueue = [];
 let keys = {};
 
-/* 敌人出生点（按关卡顺序使用） */
+/* 敌人出生点（按关卡顺序使用；按 COLS/ROWS 比例布点，适配地图尺寸） */
 const SPAWNS = [
   [COLS - 2, 1], [1, ROWS - 2], [COLS - 2, ROWS - 2],
-  [7, 1], [1, 6], [COLS - 2, 6], [7, ROWS - 2],
-  [4, 1], [10, 1], [4, ROWS - 2], [10, ROWS - 2],
-  [1, 3], [COLS - 2, 3], [1, 9], [COLS - 2, 9],
+  [Math.floor(COLS * 0.32), 1], [1, Math.floor(ROWS * 0.4)],
+  [COLS - 2, Math.floor(ROWS * 0.4)], [Math.floor(COLS * 0.32), ROWS - 2],
+  [Math.floor(COLS * 0.18), 1], [Math.floor(COLS * 0.55), 1],
+  [Math.floor(COLS * 0.18), ROWS - 2], [Math.floor(COLS * 0.55), ROWS - 2],
+  [1, Math.floor(ROWS * 0.2)], [COLS - 2, Math.floor(ROWS * 0.2)],
+  [1, Math.floor(ROWS * 0.65)], [COLS - 2, Math.floor(ROWS * 0.65)],
+  [Math.floor(COLS * 0.44), Math.floor(ROWS * 0.5)],
+  [Math.floor(COLS * 0.6), Math.floor(ROWS * 0.32)],
 ];
 
 /* ---------------- 工具 ---------------- */
@@ -58,6 +63,10 @@ function rectsOverlap(a, b) {
 }
 function hitbox(x, y) {
   return { x: x + HB_INSET, y: y + HB_INSET, w: TILE - HB_INSET * 2, h: TILE - HB_INSET * 2 };
+}
+/** 世界坐标 → 所在格（以中心点判定） */
+function tileOfPos(v) {
+  return Math.floor((v + TILE / 2) / TILE);
 }
 function allEnemiesDead() {
   return enemies.length > 0 && enemies.every(e => !e.alive);
@@ -97,6 +106,9 @@ function makePlayer(id, keep) {
     wallPass: false,   // 穿软砖
     bombPass: false,   // 穿炸弹
     flamePass: false,  // 防火焰（死亡丢失）
+    kick: false,       // 拳套：走向炸弹可踢走（死亡丢失）
+    pierce: false,     // 穿刺弹：火焰贯穿软砖（死亡丢失）
+    starT: 0,          // 星星无敌剩余秒数
     invuln: SPAWN_INVULN,
     lastAxis: null,
     bombKeyLatch: false,
@@ -109,6 +121,8 @@ function makePlayer(id, keep) {
     p.wallPass = keep.wallPass;
     p.bombPass = keep.bombPass;
     p.flamePass = keep.flamePass;
+    p.kick = keep.kick;
+    p.pierce = keep.pierce;
     p.lives = keep.lives;
   }
   return p;
@@ -126,6 +140,9 @@ function respawnPlayer(p) {
   p.wallPass = false;
   p.bombPass = false;
   p.flamePass = false;
+  p.kick = false;
+  p.pierce = false;
+  p.starT = 0;
   p.bombKeyLatch = false;
 }
 
@@ -167,7 +184,7 @@ function clearSpawnTile(sx, sy) {
 
 function spawnEnemies(levelNo, kindOverride, count) {
   const list = [];
-  const n = count != null ? count : Math.min(3 + Math.floor((levelNo - 1) * 0.8), 8);
+  const n = count != null ? count : Math.min(4 + Math.floor((levelNo - 1) * 0.8), 10);
   const spots = SPAWNS.slice();
   // 双人时避免占用 P2 出生角作为优先刷怪点
   if (game.mode === '2p') {
@@ -180,6 +197,7 @@ function spawnEnemies(levelNo, kindOverride, count) {
   }
   for (let i = 0; i < n && spots.length; i++) {
     const [sx, sy] = spots.shift();
+    if (Level.cell(sx, sy) === CELL.HARD) continue; // 防御：出生点不落石柱
     clearSpawnTile(sx, sy);
     const kind = kindOverride || pickEnemyKind(levelNo);
     list.push(makeEnemy(sx, sy, kind, levelNo));
@@ -366,10 +384,12 @@ function movePlayer(p, dt) {
     if (ax === 'x') {
       const nx = p.x + wantX * sp;
       if (!blocked(nx, p.y, cur, p)) { p.x = nx; movedAxis = 'x'; break; }
+      if (p.kick && kickBombAhead(p, 'x', wantX)) { movedAxis = 'x'; break; }
       if (slideInto(p, 'x', wantX, sp, cur)) { movedAxis = 'x'; break; }
     } else {
       const ny = p.y + wantY * sp;
       if (!blocked(p.x, ny, cur, p)) { p.y = ny; movedAxis = 'y'; break; }
+      if (p.kick && kickBombAhead(p, 'y', wantY)) { movedAxis = 'y'; break; }
       if (slideInto(p, 'y', wantY, sp, cur)) { movedAxis = 'y'; break; }
     }
   }
@@ -387,6 +407,92 @@ function ownedBombCount(p) {
   return bombs.filter(b => b.ownerId === p.id).length;
 }
 
+/* ---------------- 拳套：踢炸弹 ---------------- */
+/** 玩家推向 axis/dirSign 时，正前方相邻格是否有静止炸弹 → 踢走它 */
+function kickBombAhead(p, axis, dirSign) {
+  const cx = p.x + TILE / 2, cy = p.y + TILE / 2;
+  const fx = axis === 'x' ? cx + dirSign * TILE : cx;
+  const fy = axis === 'y' ? cy + dirSign * TILE : cy;
+  const tx = Math.floor(fx / TILE), ty = Math.floor(fy / TILE);
+  if (tx === tileOfPos(p.x) && ty === tileOfPos(p.y)) return false; // 自己脚下不踢
+  const b = bombs.find(b => b.tx === tx && b.ty === ty && b.mv == null);
+  if (!b) return false;
+  kickBomb(b, axis === 'x' ? (dirSign > 0 ? 0 : 2) : (dirSign > 0 ? 1 : 3));
+  return true;
+}
+
+function kickBomb(b, dir) {
+  b.mv = dir;
+  b.bx = b.tx;
+  b.by = b.ty;
+  b.ntx = b.tx + DX[dir];
+  b.nty = b.ty + DY[dir];
+  Sfx.kick();
+  FX.sparks && FX.sparks(b.tx + 0.5, b.ty + 0.5, 5, '#cfd6e4', 0.04);
+}
+
+/** 被踢炸弹能否滑入 (tx,ty) */
+function bombCanEnter(b, tx, ty) {
+  if (tx < 0 || ty < 0 || tx >= COLS || ty >= ROWS) return false;
+  if (Level.cell(tx, ty) !== CELL.FLOOR) return false;
+  if (bombs.some(o => o !== b && o.tx === tx && o.ty === ty)) return false;
+  for (const p of alivePlayers()) {
+    if (tileOfPos(p.x) === tx && tileOfPos(p.y) === ty) return false; // 不闷玩家
+  }
+  return true;
+}
+
+/** 滑入新格的结算：撞火焰引爆 / 撞敌击飞 */
+function enterBombTile(b) {
+  if (flames.some(f => f.tx === b.tx && f.ty === b.ty)) {
+    b.mv = null;          // 停止滑行，交给连锁队列起爆
+    queueBomb(b);
+    return;
+  }
+  for (const e of enemies) {
+    if (e.alive && tileOfPos(e.x) === b.tx && tileOfPos(e.y) === b.ty) killEnemy(e);
+  }
+}
+
+function stopKickedBomb(b) {
+  b.mv = null;
+  b.bx = b.tx;
+  b.by = b.ty;
+}
+
+function queueBomb(b) {
+  if (chainQueue.indexOf(b) === -1) chainQueue.push(b);
+}
+
+/** 被踢炸弹逐帧滑动 */
+function updateBombs(dt) {
+  for (const b of bombs) {
+    if (b.mv == null) continue;
+    let remain = BOMB_KICK_SPEED * dt;
+    while (remain > 0 && b.mv != null) {
+      const dx = b.ntx - b.bx, dy = b.nty - b.by;
+      const dist = Math.hypot(dx, dy);
+      if (dist <= remain + 1e-9) {
+        remain -= dist;
+        b.bx = b.ntx; b.by = b.nty;
+        b.tx = b.ntx; b.ty = b.nty;
+        enterBombTile(b);
+        if (b.mv == null) break;
+        const nx = b.tx + DX[b.mv], ny = b.ty + DY[b.mv];
+        if (bombCanEnter(b, nx, ny)) { b.ntx = nx; b.nty = ny; }
+        else { stopKickedBomb(b); break; }
+      } else {
+        b.bx += dx / dist * remain;
+        b.by += dy / dist * remain;
+        remain = 0;
+      }
+    }
+    // 滑行途中被余焰燎到 → 立刻引爆
+    if (b.mv != null && flames.some(f => f.tx === Math.floor(b.bx + 0.5) && f.ty === Math.floor(b.by + 0.5)))
+      queueBomb(b);
+  }
+}
+
 function placeBomb(p) {
   if (!p || !p.alive) return false;
   const tx = Math.floor((p.x + TILE / 2) / TILE);
@@ -399,6 +505,7 @@ function placeBomb(p) {
     fuse: p.remote ? 9999 : FUSE_TIME,
     range: p.range,
     remote: p.remote,
+    pierce: p.pierce,
     ownerId: p.id,
   });
   Sfx.place();
@@ -504,14 +611,17 @@ function onHazardBombed(tx, ty) {
 }
 
 function explode(b) {
+  /* 滑行中的炸弹按实时位置起爆（可能停在两格之间） */
+  const ox = b.mv != null ? Math.floor(b.bx + 0.5) : b.tx;
+  const oy = b.mv != null ? Math.floor(b.by + 0.5) : b.ty;
   Sfx.boom();
   FX.shake && FX.shake(4, 16);
-  FX.explosion && FX.explosion(b.tx + 0.5, b.ty + 0.5, false, '#ffb02e');
-  addFlame(b.tx, b.ty);  onHazardBombed(b.tx, b.ty);
+  FX.explosion && FX.explosion(ox + 0.5, oy + 0.5, false, '#ffb02e');
+  addFlame(ox, oy);  onHazardBombed(ox, oy);
   const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   for (const [dx, dy] of dirs) {
     for (let s = 1; s <= b.range; s++) {
-      const tx = b.tx + dx * s, ty = b.ty + dy * s;
+      const tx = ox + dx * s, ty = oy + dy * s;
       if (tx < 0 || ty < 0 || tx >= COLS || ty >= ROWS) break;
       const c = Level.cell(tx, ty);
       if (c === CELL.HARD) break;
@@ -519,7 +629,8 @@ function explode(b) {
       onHazardBombed(tx, ty);
       if (c === CELL.BRICK) {
         breakBrick(tx, ty, true);
-        break;
+        if (!b.pierce) break;
+        continue;   // 穿刺弹：火势贯穿软砖继续延伸
       }
       const hb = bombs.find(x => x.tx === tx && x.ty === ty);
       if (hb && bombs.indexOf(hb) !== -1 && chainQueue.indexOf(hb) === -1) {
@@ -536,7 +647,7 @@ function flameDamage() {
   const hurt = hb => flames.some(f =>
     rectsOverlap(hb, { x: f.tx * TILE, y: f.ty * TILE, w: TILE, h: TILE }));
   for (const p of players) {
-    if (p.alive && p.invuln <= 0 && !p.flamePass && hurt(hitbox(p.x, p.y))) killPlayer(p);
+    if (p.alive && p.invuln <= 0 && p.starT <= 0 && !p.flamePass && hurt(hitbox(p.x, p.y))) killPlayer(p);
   }
   for (const e of enemies)
     if (e.alive && hurt(hitbox(e.x, e.y))) killEnemy(e);
@@ -649,8 +760,12 @@ function enemyTouchPlayer() {
     for (const e of enemies) {
       if (!e.alive) continue;
       if (rectsOverlap(ph, hitbox(e.x, e.y))) {
-        killPlayer(p);
-        break;
+        if (p.starT > 0) {
+          killEnemy(e);          // 星星无敌：撞敌即灭
+        } else {
+          killPlayer(p);
+          break;
+        }
       }
     }
   }
@@ -659,7 +774,7 @@ function enemyTouchPlayer() {
 /* ---------------- 道具 ---------------- */
 function applyPowerup(p, type, tx, ty) {
   Sfx.pickup();
-  game.score += 50;
+  game.score += type === 'G' ? GOLD_SCORE : 50;   // 金币本身就是奖励，不叠基础分
   let text;
   if (type === 'B') {
     p.maxBombs = Math.min(p.maxBombs + 1, MAX_BOMBS);
@@ -691,6 +806,18 @@ function applyPowerup(p, type, tx, ty) {
   } else if (type === 'L') {
     if (p.lives < MAX_LIVES) p.lives++;
     text = '生命 +1';
+  } else if (type === 'K') {
+    p.kick = true;
+    text = '拳套！走向炸弹踢走它';
+  } else if (type === 'X') {
+    p.pierce = true;
+    text = '穿刺弹！火势贯穿软砖';
+  } else if (type === 'I') {
+    p.starT = Math.max(p.starT || 0, STAR_TIME);
+    text = '无敌星星！撞敌即灭';
+    Sfx.reveal();
+  } else if (type === 'G') {
+    text = '金币 +' + GOLD_SCORE;
   } else {
     p.speed = Math.min(p.speed + SPEED_STEP, MAX_SPEED);
     text = '移速 +1';
@@ -758,6 +885,16 @@ function update(dt) {
       const wasX = p.x, wasY = p.y;
       movePlayer(p, dt);
       if (p.invuln > 0) p.invuln -= dt;
+      /* 星星无敌：倒计时 + 金色粒子拖尾 */
+      if (p.starT > 0) {
+        p.starT -= dt;
+        if (p.starT < 0) p.starT = 0;
+        p._fxT = (p._fxT || 0) + dt;
+        if (p._fxT > 0.18) {
+          p._fxT = 0;
+          FX.sparks && FX.sparks(p.x + 0.5, p.y + 0.5, 2, '#ffe873', 0.03);
+        }
+      }
       /* 脚步声：移动状态变化或每 0.28s 一步 */
       p._stepT = (p._stepT || 0) + dt;
       if (p.moving && Math.hypot(p.x - wasX, p.y - wasY) > 0.01 && p._stepT > 0.28) {
@@ -780,6 +917,7 @@ function update(dt) {
   if (!game.frenzy && game.timeLeft <= 30) Bgm.play('urgent');
   else if (!game.frenzy) Bgm.play('play');
 
+  updateBombs(dt);
   for (const b of bombs.slice()) {
     if (b.remote) continue;
     b.fuse -= dt;
@@ -906,7 +1044,10 @@ function updateHud() {
     if (p.wallPass) bits.push('W');
     if (p.bombPass) bits.push('P');
     if (p.flamePass) bits.push('V');
-    return bits.join('') || '—';
+    if (p.kick) bits.push('K');
+    if (p.pierce) bits.push('X');
+    if (p.starT > 0) bits.push('★' + Math.ceil(p.starT));
+    return bits.join(' ') || '—';
   };
   const s = [
     game.score, game.levelNo, tLeft, game.mode, Math.ceil(game.freezeT),
@@ -963,6 +1104,7 @@ function showOverlay(kind) {
       'P1：方向键移动 · 空格/J 放炸弹 · K 引爆<br>' +
       'P2：WASD 移动 · F 放炸弹 · G 引爆<br>' +
       '道具：B炸弹 F火力 S移速 R遥控 W穿墙 P穿弹 V防火 C时钟 L生命<br>' +
+      '奖励：K拳套(踢弹) X穿刺弹 ★无敌星 G金币<br>' +
       '消灭全部敌人后踩<strong>出口门</strong>过关 · <strong>M</strong> 静音';
     ovBtn.textContent = '单人游戏';
     if (dual) {

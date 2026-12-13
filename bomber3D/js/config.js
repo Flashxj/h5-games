@@ -1,9 +1,9 @@
 'use strict';
 
 /* ================= 全局配置（与 2D 版 bomber/ 同构，单位改为「格/秒」） =================
-   3D 版地图由 2D 的 15×13 扩大为 21×15（面积 +62%），其余规则同构 */
-const COLS = 21;            // 地图列数
-const ROWS = 15;            // 地图行数
+   3D 版地图由 2D 的 15×13 扩大为 25×17（面积 +118%），其余规则同构 */
+const COLS = 25;            // 地图列数
+const ROWS = 17;            // 地图行数
 
 /* 格子类型 */
 const CELL = { FLOOR: 0, HARD: 1, BRICK: 2 };
@@ -20,17 +20,36 @@ const MAX_BOMBS     = 8;
 const SPAWN_INVULN   = 2.5;   // 出生无敌时间（秒）
 const START_LIVES    = 3;
 const MAX_LIVES      = 6;
-const LEVEL_TIME     = 200;   // 关卡限时（秒）
-const MAX_ENEMIES    = 10;    // 同屏敌人上限（炸门/道具刷怪）
-const PONTAN_COUNT   = 8;     // 时间耗尽后的狂暴怪数量
+const LEVEL_TIME     = 240;   // 关卡限时（秒）——地图扩大后相应加时
+const MAX_ENEMIES    = 12;    // 同屏敌人上限（炸门/道具刷怪）
+const PONTAN_COUNT   = 9;     // 时间耗尽后的狂暴怪数量
 const CLOCK_TIME     = 8;     // 时钟冻结敌人秒数
 const HITBOX_INSET   = 0.125; // 实体碰撞盒内缩（格）：2D 版 40px 格内缩 5px 的等比换算
 const MAX_TICK_STEPS = 6;     // 单帧逻辑步上限（防堆积）
 
-/* 砖下道具池（权重靠重复） */
+/* 3D 战斗相机（scene.js 整图精确取景）：旧实现按「跨度 × 系数」估算相机距离，
+   25×17 地图只占画布约 55%、四周留白过大；改为按视场角/画面宽高比反解相机距离，
+   让整张场地恰好铺满画布（保留少量震屏余量），窗口缩放时自动重取景 */
+const CAM_FOV        = 42;    // 垂直视场角（度）
+const CAM_PITCH_H_K  = 1.05;  // 相机方向高度分量（与后退分量共同决定俯角，沿用原视角）
+const CAM_PITCH_BK_K = 0.78;  // 相机方向后退分量
+const CAM_FILL       = 0.92;  // 地图外接矩形占画布短边的比例上限（余量给震屏/HUD 边距）
+const CAM_DIST_MIN   = 12;    // 取景距离下限（防异常宽高比把镜头贴太近）
+const CAM_DIST_MAX   = 60;    // 取景距离上限（防极端竖屏拉太远）
+
+/* 进阶奖励道具参数 */
+const STAR_TIME       = 8;     // 星星无敌时长（秒）
+const GOLD_SCORE      = 300;   // 金币直接加分
+const BOMB_KICK_SPEED = 4.5;   // 被踢炸弹的滑动速度（格/秒）
+
+/* 砖下道具池（权重靠重复）：B/F/S 常规强化 · R/W/P/V/C/L 特技 · K/X/I/G 进阶奖励 */
 const POWERUP_POOL = [
   'B', 'B', 'B', 'F', 'F', 'F', 'S', 'S',
   'R', 'W', 'P', 'V', 'C', 'L',
+  'K', 'K',       // 拳套：走向炸弹把它踢走
+  'X',            // 穿刺弹：火焰贯穿软砖
+  'I',            // 无敌星星：短时无敌 + 撞敌即灭
+  'G', 'G',       // 金币：直接加分
 ];
 
 /* 方向：0 右 1 下 2 左 3 上（与 2D 版一致） */

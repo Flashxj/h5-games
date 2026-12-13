@@ -24,16 +24,17 @@ const levelCode = fs.readFileSync(path.join(__dirname, 'js/level.js'), 'utf8');
 
 {
   const cfg = new Function(
-    configCode + '\nreturn { COLS, ROWS, CELL, FUSE_TIME, FLAME_TIME, BASE_SPEED, MAX_SPEED, SPEED_STEP, BASE_RANGE, MAX_RANGE, MAX_BOMBS, SPAWN_INVULN, START_LIVES, MAX_LIVES, LEVEL_TIME, MAX_ENEMIES, PONTAN_COUNT, CLOCK_TIME, POWERUP_POOL, DX, DY, ENEMY, TICK_MS };'
+    configCode + '\nreturn { COLS, ROWS, CELL, FUSE_TIME, FLAME_TIME, BASE_SPEED, MAX_SPEED, SPEED_STEP, BASE_RANGE, MAX_RANGE, MAX_BOMBS, SPAWN_INVULN, START_LIVES, MAX_LIVES, LEVEL_TIME, MAX_ENEMIES, PONTAN_COUNT, CLOCK_TIME, STAR_TIME, GOLD_SCORE, BOMB_KICK_SPEED, POWERUP_POOL, DX, DY, ENEMY, TICK_MS };'
   )();
-  check('地图尺寸 21×15（3D 扩大版）', cfg.COLS === 21 && cfg.ROWS === 15);
+  check('地图尺寸 25×17（3D 扩大版）', cfg.COLS === 25 && cfg.ROWS === 17);
   check('固定时间步 = 1000/60', Math.abs(cfg.TICK_MS - 1000 / 60) < 1e-9);
   check('FC 初始火力 = 1', cfg.BASE_RANGE === 1);
   check('初始生命 = 3', cfg.START_LIVES === 3);
-  check('限时 200 秒', cfg.LEVEL_TIME === 200);
-  check('同屏敌人上限 10', cfg.MAX_ENEMIES === 10);
-  check('道具池含 9 种',
-    ['B', 'F', 'S', 'R', 'W', 'P', 'V', 'C', 'L'].every(k => cfg.POWERUP_POOL.includes(k)));
+  check('限时 240 秒', cfg.LEVEL_TIME === 240);
+  check('同屏敌人上限 12', cfg.MAX_ENEMIES === 12);
+  check('道具池含 13 种',
+    ['B', 'F', 'S', 'R', 'W', 'P', 'V', 'C', 'L', 'K', 'X', 'I', 'G'].every(k => cfg.POWERUP_POOL.includes(k)));
+  check('进阶道具参数合法', cfg.STAR_TIME > 0 && cfg.GOLD_SCORE > 0 && cfg.BOMB_KICK_SPEED > 0);
   check('敌人共 5 种', Object.keys(cfg.ENEMY).length === 5);
   check('敌人速度分层', cfg.ENEMY.pontan.speed > cfg.ENEMY.minvo.speed && cfg.ENEMY.minvo.speed > cfg.ENEMY.onil.speed);
   check('移速上限 > 初始', cfg.MAX_SPEED > cfg.BASE_SPEED);
@@ -47,8 +48,8 @@ const levelCode = fs.readFileSync(path.join(__dirname, 'js/level.js'), 'utf8');
     for (let i = 0; i < 30; i++) {
       lvl.build();
       const cnt = { hard: 0, brick: 0, floor: 0 };
-      for (let y = 0; y < 13; y++)
-        for (let x = 0; x < 15; x++) {
+      for (let y = 0; y < 17; y++)          // 字面量：外层作用域无 COLS/ROWS
+        for (let x = 0; x < 25; x++) {
           const c = lvl.cell(x, y);
           if (c === 1) cnt.hard++;
           else if (c === 2) cnt.brick++;
@@ -412,6 +413,101 @@ check('冻结时敌人不移动', !sandbox.__freezeMoved);
     })()
   `);
   check('生命 +1', lifeOk);
+}
+
+/* ---- 进阶奖励道具：拳套 / 穿刺弹 / 星星 / 金币 ---- */
+/* 金币：直接加分 */
+{
+  const goldOk = run(`
+    (() => {
+      const before = game.score;
+      applyPowerup(players[0], 'G', 1, 1);
+      return game.score - before === GOLD_SCORE;
+    })()
+  `);
+  check('金币 +300 分', goldOk);
+}
+
+/* 拳套：走向炸弹把它踢走 */
+{
+  T.startGame('1p');
+  frames(5);
+  run(`
+    for (let y = 1; y < 3; y++) for (let x = 1; x < 8; x++)
+      if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
+    players[0].x = 1; players[0].y = 1;
+    players[0].kick = true;
+    bombs.length = 0; flames.length = 0;
+    bombs.push({ tx: 2, ty: 1, fuse: 6, range: 1, remote: false, pierce: false, ownerId: 0 });
+  `);
+  T.keys['arrowright'] = true;
+  frames(30);
+  T.keys['arrowright'] = false;
+  const kicked = run('bombs.length === 1 && (bombs[0].tx > 2 || (bombs[0].bx != null && bombs[0].bx > 2))');
+  check('拳套把炸弹踢走（滑出原格）', kicked);
+  // 停止滑行并引爆，确认清理正常
+  run(`
+    if (bombs.length) { bombs[0].mv = null; bombs[0].bx = null; bombs[0].by = null; bombs[0].fuse = 0.05; }
+    players[0].x = 1; players[0].y = 9;
+  `);
+  frames(30);
+  check('被踢炸弹正常引爆', T.bombs.length === 0 && T.players[0].alive);
+}
+
+/* 穿刺弹：火焰贯穿软砖（对照组：普通弹止步于第一块砖） */
+{
+  const pierce = run(`
+    (() => {
+      for (let x = 1; x < 8; x++) {
+        for (const y of [1, 2]) {
+          if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
+          Level.setBrick(3, y); Level.setBrick(4, y);
+        }
+      }
+      players[0].x = 1; players[0].y = 9;
+      bombs.length = 0; flames.length = 0;
+      bombs.push({ tx: 2, ty: 1, fuse: 0.05, range: 2, remote: false, pierce: true, ownerId: 0 });
+      bombs.push({ tx: 2, ty: 2, fuse: 0.05, range: 2, remote: false, pierce: false, ownerId: 0 });
+      return true;
+    })()
+  `);
+  frames(30);
+  const res = run(`({
+    p1: Level.cell(3, 1) !== 2 && Level.cell(4, 1) !== 2,   // 穿刺：两块全碎
+    p0: Level.cell(3, 2) !== 2 && Level.cell(4, 2) === 2,   // 普通：止步第一块
+  })`);
+  check('穿刺弹贯穿软砖', pierce && res.p1);
+  check('普通弹仍被软砖挡住', res.p0);
+}
+
+/* 星星：火焰免疫 + 撞敌即灭（分两步，避免火焰先杀死敌人干扰判定） */
+{
+  T.startGame('1p');
+  frames(5);
+  run(`
+    for (let y = 1; y < 3; y++) for (let x = 1; x < 5; x++)
+      if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
+    players[0].x = 1; players[0].y = 1;
+    players[0].invuln = 0; players[0].alive = true;
+    players[0].starT = 5;
+    flames.length = 0;
+    flames.push({ tx: 1, ty: 1, t: 1 });
+    flameDamage();
+  `);
+  check('星星免火焰', T.players[0].alive === true);
+  // 清掉火焰后放敌人，靠身体接触击杀
+  run(`
+    flames.length = 0;
+    enemies.length = 0;
+    enemies.push(makeEnemy(1, 1, 'ballom', 1));
+  `);
+  frames(5);
+  const starKill = run('enemies.length > 0 && enemies[0].alive === false && players[0].alive === true');
+  check('星星撞敌即灭', starKill);
+  // 星星到时失效
+  run('players[0].starT = 0.05');
+  frames(20);
+  check('星星到时失效', run('players[0].starT === 0'));
 }
 
 /* ---- 普通怪不能穿砖；幽灵可以 ---- */
