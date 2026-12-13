@@ -371,6 +371,7 @@ canvas.webgl-board {
   font-size: 0.6rem;
   animation: nudge 1s ease-in-out infinite;
 }
+.menu-btn.locked { opacity: 0.38; cursor: not-allowed; }
 @keyframes nudge { 50% { transform: translateX(3px); } }
 
 .menu-best { font-size: 0.72rem; color: var(--dim); }
@@ -434,9 +435,11 @@ canvas.webgl-board {
 .stage-sub { font-size: 0.72rem; color: var(--dim); }
 .stage-grid {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   gap: 8px;
   margin: 6px 0;
+  max-height: min(42vh, 380px);
+  overflow-y: auto;
 }
 .stage-cell {
   background: linear-gradient(165deg, rgba(36, 28, 18, 0.95), rgba(20, 16, 10, 0.95));
@@ -448,7 +451,7 @@ canvas.webgl-board {
   flex-direction: column;
   align-items: center;
   gap: 3px;
-  min-width: 86px;
+  min-width: 72px;
   transition: border-color 0.15s, box-shadow 0.15s, transform 0.1s;
   position: relative;
 }
@@ -482,6 +485,11 @@ canvas.webgl-board {
 .banner-stage { font-size: 1.5rem; font-weight: 900; letter-spacing: 8px; color: var(--gold); text-shadow: 0 0 24px rgba(255, 210, 63, 0.5); }
 .banner-name { font-size: 1.1rem; font-weight: 700; letter-spacing: 6px; margin-top: 8px; }
 .banner-sub { font-size: 0.6rem; letter-spacing: 4px; color: var(--dim); margin-top: 4px; }
+
+.ending-card { max-width: min(440px, calc(100% - 36px)); cursor: pointer; }
+.ending-card h2 { color: var(--gold); margin: 0; }
+.ending-body { margin: 0; font-size: 0.95rem; line-height: 1.75; }
+.ending-hint { font-size: 0.68rem; letter-spacing: 2px; color: var(--dim); }
 
 /* 过关统计 */
 .clear-card { min-width: min(460px, calc(100vw - 48px)); }

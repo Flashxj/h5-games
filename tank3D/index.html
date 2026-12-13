@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<meta name="description" content="坦克大战 3D · Three.js 立体复刻：20 关、Boss、无尽、双人、头顶血条">
+<meta name="description" content="坦克大战 3D · Three.js 立体复刻：36 关、Boss（第 4/8/12/16/20/24/28/32/36 关）、主菜单无尽（通关后解锁）、通关结局字幕、双人、头顶血条">
 <meta name="theme-color" content="#1a1610">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='18' fill='%230a0c10'/%3E%3Crect x='18' y='30' width='64' height='46' rx='6' fill='%23e8c93f'/%3E%3Crect x='10' y='26' width='8' height='54' rx='3' fill='%23a8892a'/%3E%3Crect x='82' y='26' width='8' height='54' rx='3' fill='%23a8892a'/%3E%3Crect x='44' y='8' width='12' height='30' rx='3' fill='%23f5f5f5'/%3E%3C/svg%3E">
 <title>坦克大战 3D · TANK BATTLE</title>
@@ -41,6 +41,7 @@
             <button class="menu-btn selected" data-mode="0">单人闯关</button>
             <button class="menu-btn" data-mode="1">双人合作 · 选关</button>
             <button class="menu-btn" data-mode="2">单人 · 选关</button>
+            <button class="menu-btn" id="btn-endless" data-mode="3">无尽模式</button>
           </div>
           <div class="menu-meta">
             <div class="diff-row" id="diff-row">
@@ -69,7 +70,7 @@
 
       <div id="ov-intro" class="overlay thin hidden">
         <div class="stage-banner">
-          <div class="banner-stage">第 <span id="intro-num">1</span> 关</div>
+          <div class="banner-stage" id="banner-stage">第 1 关</div>
           <div class="banner-name" id="intro-name">经典演武场</div>
           <div class="banner-sub" id="intro-sub">CLASSIC YARD</div>
         </div>
@@ -91,6 +92,14 @@
           <div id="clear-stats" class="clear-stats"></div>
           <div id="clear-special" class="clear-special hidden"></div>
           <button id="btn-next" class="btn primary big hidden">下一关 →</button>
+        </div>
+      </div>
+
+      <div id="ov-ending" class="overlay hidden">
+        <div class="overlay-card ending-card">
+          <h2 id="ending-title">硝烟散去</h2>
+          <p id="ending-body">第三十六道防线守住了。基地的老鹰还在。</p>
+          <div class="ending-hint">回车 / 点击 继续</div>
         </div>
       </div>
 

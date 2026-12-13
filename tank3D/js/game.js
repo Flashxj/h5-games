@@ -4,7 +4,7 @@
 const Game = (() => {
   // ---- 状态 ----
   let mode = 1;                 // 1单人 2双人
-  let state = "menu";           // menu / stagesel / intro / play / paused / clear / over
+  let state = "menu";           // menu / stagesel / intro / play / paused / clear / over / ending
   let stage = 0;
   let map = [];
   let grass = [];
@@ -29,6 +29,9 @@ const Game = (() => {
   let combo = 0, comboTimer = 0;
   let killTally = {};
   let introTimer = 0;
+  let endingTimer = 0;          // 结局字幕自动翻页
+  let endingIdx = 0;
+  let runEndless = false;       // 仅主菜单「无尽模式」为真；重试本关保留
   let firedBullet = false;
   let best = +(localStorage.getItem("tank3d_best") || localStorage.getItem("tank_best") || 1);
   let muted = localStorage.getItem("tank3d_muted") === "1"
@@ -59,6 +62,21 @@ const Game = (() => {
   const BOSS_WARN_TEXT = [
     "⚠ 冲锋重坦逼近 ⚠", "⚠ 召唤要塞逼近 ⚠", "⚠ 弹幕君主逼近 ⚠",
   ];
+  const ENDING_MS = 3200;
+  const ENDING_LINES = [
+    { title: "硝烟散去", body: "第三十六道防线守住了。基地的老鹰还在。" },
+    { title: "巨兽倒下", body: "铁蹄停了，祭坛碎了，弹幕散进夜里。" },
+    { title: "旗帜归位", body: "旗帜插回鹰巢。这场战役结束了。" },
+    { title: "引擎未歇", body: "地平线外还有引擎声。无尽模式已出现在主菜单。" },
+  ];
+
+  function stageTitle(n) {
+    if (n >= STAGES.length) return "无尽 " + (n - STAGES.length + 1);
+    return "第 " + (n + 1) + " 关";
+  }
+  function bestTitle() {
+    return best > STAGES.length ? "已通关" : ("第 " + best + " 关");
+  }
 
   // 最近的存活玩家（AI 锁定目标用）
   function nearestPlayer(t) {
@@ -200,6 +218,7 @@ const Game = (() => {
   // ---- 关卡流程 ----
   function startGame(m) {
     mode = m;
+    runEndless = false;
     players = [];
     AudioSys.unlock();
     startStage(0, "new");
@@ -251,9 +270,11 @@ const Game = (() => {
 
     state = "intro";
     if (introTimer) clearTimeout(introTimer);
+    if (endingTimer) { clearTimeout(endingTimer); endingTimer = 0; }
     $("boss-warn").classList.add("hidden");
     const meta = stageMeta(n);
-    $("intro-num").textContent = n + 1;
+    const banner = $("banner-stage");
+    if (banner) banner.textContent = stageTitle(n);
     $("intro-name").textContent = meta.name;
     $("intro-sub").textContent = meta.sub + (meta.boss ? " · BOSS 关" : "");
     hideAllExcept("ov-intro");
@@ -283,7 +304,7 @@ const Game = (() => {
   }
 
   function hideAllExcept(id) {
-    for (const ov of ["ov-menu", "ov-stages", "ov-intro", "ov-pause", "ov-clear", "ov-over"])
+    for (const ov of ["ov-menu", "ov-stages", "ov-intro", "ov-pause", "ov-clear", "ov-over", "ov-ending"])
       $(ov).classList.toggle("hidden", ov !== id);
   }
 
@@ -899,7 +920,7 @@ const Game = (() => {
     const rec = recordScores();
     if (rec.list.length && rec.list[0].fresh) AudioSys.hiScore();
     $("over-title").textContent = "GAME OVER";
-    $("over-reason").textContent = reason + " · 止步第 " + reached + " 关";
+    $("over-reason").textContent = reason + " · 止步" + stageTitle(stage);
     $("over-stats").innerHTML = playerStatLine(1) + (mode === 2 ? playerStatLine(2) : "");
     $("over-rank").innerHTML = rankHtml(rec.list);
     hideAllExcept("ov-over");
@@ -975,14 +996,16 @@ const Game = (() => {
       timer: 24,
       ready: false,
       jingled: false,
-      special: stage === STAGES.length - 1,
+      special: !runEndless && stage === STAGES.length - 1,
       bonusEl: null,
       totalEl: null,
     };
     buildClearBoard();
     const btn = $("btn-next");
     if (btn) {
-      btn.textContent = stage === STAGES.length - 1 ? "进入无尽" : "下一关 →";
+      btn.textContent = (!runEndless && stage === STAGES.length - 1)
+        ? "观看结局"
+        : (runEndless ? "下一波 →" : "下一关 →");
       btn.classList.add("hidden");
     }
     const sp = $("clear-special");
@@ -994,7 +1017,7 @@ const Game = (() => {
   function buildClearBoard() {
     const meta = stageMeta(stage);
     const sub = $("clear-sub");
-    if (sub) sub.textContent = "第 " + (stage + 1) + " 关 · " + meta.name + " · " + meta.sub;
+    if (sub) sub.textContent = stageTitle(stage) + " · " + meta.name + " · " + meta.sub;
     const box = $("clear-stats");
     if (!box || !clearRun) return;
     box.classList.toggle("duo", mode === 2);
@@ -1121,7 +1144,7 @@ const Game = (() => {
     writeClearTotals();
     const sp = $("clear-special");
     if (sp && s.special) {
-      sp.textContent = "恭喜通关全部 " + STAGES.length + " 关！无尽模式已解锁";
+      sp.textContent = "战役完成。结局即将开始";
       sp.classList.remove("hidden");
     }
     const btn = $("btn-next");
@@ -1195,7 +1218,52 @@ const Game = (() => {
   function onClearConfirm() {
     if (state !== "clear") return;
     if (clearRun && !clearRun.ready) { finishClearTally(); return; }
+    if (!runEndless && stage === STAGES.length - 1) { beginEnding(); return; }
     startStage(stage + 1, "next");
+  }
+
+  function clearEndingTimer() {
+    if (endingTimer) { clearTimeout(endingTimer); endingTimer = 0; }
+  }
+
+  function showEndingLine() {
+    const line = ENDING_LINES[endingIdx];
+    if (!line) return;
+    const title = $("ending-title");
+    const body = $("ending-body");
+    if (title) title.textContent = line.title;
+    if (body) body.textContent = line.body;
+  }
+
+  function armEndingTimer() {
+    clearEndingTimer();
+    endingTimer = setTimeout(() => {
+      endingTimer = 0;
+      if (state !== "ending") return;
+      advanceEnding();
+    }, ENDING_MS);
+  }
+
+  function advanceEnding() {
+    if (state !== "ending") return;
+    clearEndingTimer();
+    if (endingIdx >= ENDING_LINES.length - 1) {
+      backToMenu();
+      return;
+    }
+    endingIdx++;
+    showEndingLine();
+    armEndingTimer();
+  }
+
+  function beginEnding() {
+    state = "ending";
+    endingIdx = 0;
+    AudioSys.stopBgm();
+    AudioSys.ending();
+    showEndingLine();
+    hideAllExcept("ov-ending");
+    armEndingTimer();
   }
 
   // ---- 道具 ----
@@ -1593,8 +1661,8 @@ const Game = (() => {
 
   // ---- HUD ----
   function syncHud() {
-    $("hud-stage").textContent = state === "menu" ? "-" : `第 ${stage + 1} 关`;
-    $("hud-best").textContent = `第 ${best} 关`;
+    $("hud-stage").textContent = state === "menu" ? "-" : stageTitle(stage);
+    $("hud-best").textContent = bestTitle();
     $("hud-diff").textContent = diffPreset().label;
     let remain = spawnQueue.length + (boss && boss.alive ? 1 : 0);
     for (let i = 0; i < enemies.length; i++) {
@@ -1650,7 +1718,7 @@ const Game = (() => {
       }
     }
 
-    $("menu-best").textContent = `第 ${best} 关`;
+    $("menu-best").textContent = bestTitle();
     const tu = $("touch-ui");
     if (tu) tu.classList.toggle("hidden", !(isTouch && state === "play"));
     refreshGamepadUi(GamepadInput.status().count);
@@ -1662,7 +1730,26 @@ const Game = (() => {
     document.querySelectorAll(".menu-btn").forEach((b, i) => b.classList.toggle("selected", i === idx));
   }
 
+  function endlessLocked() {
+    return best <= STAGES.length;
+  }
+
+  function refreshEndlessLock() {
+    const btn = $("btn-endless");
+    if (btn) btn.classList.toggle("locked", endlessLocked());
+  }
+
   function menuActivate(idx) {
+    if (idx === 3) {
+      if (endlessLocked()) { AudioSys.steel(); return; }
+      AudioSys.menuSelect();
+      mode = 1;
+      runEndless = true;
+      AudioSys.unlock();
+      startStage(STAGES.length, "new");
+      return;
+    }
+    runEndless = false;
     AudioSys.menuSelect();
     if (idx === 0) startGame(1);           // 单人：直接第 1 关
     else if (idx === 1) { mode = 2; openStages(); } // 双人：先选关
@@ -1709,24 +1796,14 @@ const Game = (() => {
       btn.innerHTML = `<b>${i + 1}</b><span>${STAGE_META[i].name}</span>${isBossStage(i) ? "<i>BOSS</i>" : ""}`;
       const idx = i;
       btn.addEventListener("click", () => {
-        if (idx + 1 <= best) { AudioSys.menuSelect(); startStage(idx, "new"); }
+        if (idx + 1 <= best) { AudioSys.menuSelect(); runEndless = false; startStage(idx, "new"); }
         else AudioSys.steel();
       });
       btn.addEventListener("mouseenter", () => { stageSelIdx = idx; highlightStageSel(); });
       grid.appendChild(btn);
     }
-    const eb = document.createElement("button");
-    const endlessLocked = best <= hand;
-    eb.className = "stage-cell endless" + (endlessLocked ? " locked" : "");
-    eb.innerHTML = `<b>∞</b><span>无尽模式</span><i>ENDLESS</i>`;
-    eb.addEventListener("click", () => {
-      if (!endlessLocked) { AudioSys.menuSelect(); startStage(hand, "new"); }
-      else AudioSys.steel();
-    });
-    eb.addEventListener("mouseenter", () => { stageSelIdx = hand; highlightStageSel(); });
-    grid.appendChild(eb);
     const modeLabel = mode === 2 ? "双人合作" : "单人闯关";
-    $("stage-best").textContent = `${modeLabel} · 已解锁 ${Math.min(best, hand + 1)} / ${hand + 1} 个关卡`;
+    $("stage-best").textContent = `${modeLabel} · 已解锁 ${Math.min(best, hand)} / ${hand} 个关卡`;
     const title = $("stages-title");
     if (title) title.textContent = mode === 2 ? "双人 · 选择关卡" : "选择关卡";
     highlightStageSel();
@@ -1740,10 +1817,10 @@ const Game = (() => {
   }
 
   function stageSelActivate() {
-    const hand = STAGES.length;
-    const locked = stageSelIdx === hand ? best <= hand : stageSelIdx + 1 > best;
+    const locked = stageSelIdx + 1 > best;
     if (locked) { AudioSys.steel(); return; }
     AudioSys.menuSelect();
+    runEndless = false;
     startStage(stageSelIdx, "new");
   }
 
@@ -1770,11 +1847,14 @@ const Game = (() => {
     boss = null;
     spawnQueue = [];
     clearRun = null;
+    runEndless = false;
     if (introTimer) { clearTimeout(introTimer); introTimer = 0; }
+    clearEndingTimer();
     $("boss-warn").classList.add("hidden");
     FX.reset();
     hideAllExcept("ov-menu");
     menuSelect(0);
+    refreshEndlessLock();
     AudioSys.stopBgm();
     syncHud();
   }
@@ -1820,20 +1900,24 @@ const Game = (() => {
   // 离散操作（菜单导航 / 确认 / 暂停）；移动与开火在 update() 中持续轮询
   function handleGamepad(ev) {
     if (!ev) return;
+    if (state === "ending") {
+      if (ev.confirm) advanceEnding();
+      return;
+    }
     if (ev.mute) toggleMute(); // Select/Back = M
     if (ev.start && (state === "play" || state === "paused")) { togglePause(); return; }
 
     if (state === "menu") {
       if (ev.up) { menuSelect(Math.max(0, menuIdx - 1)); AudioSys.menuMove(); }
-      if (ev.down) { menuSelect(Math.min(2, menuIdx + 1)); AudioSys.menuMove(); }
+      if (ev.down) { menuSelect(Math.min(3, menuIdx + 1)); AudioSys.menuMove(); }
       if (ev.left) cycleDiff(-1);
       if (ev.right) cycleDiff(1);
       if (ev.confirm) menuActivate(menuIdx);
       return;
     }
     if (state === "stagesel") {
-      const maxSel = STAGES.length; // 含无尽格
-      const cols = 5;
+      const maxSel = STAGES.length - 1;
+      const cols = 6;
       if (ev.left) { stageSelIdx = Math.max(0, stageSelIdx - 1); highlightStageSel(); AudioSys.menuMove(); }
       if (ev.right) { stageSelIdx = Math.min(maxSel, stageSelIdx + 1); highlightStageSel(); AudioSys.menuMove(); }
       if (ev.up) { stageSelIdx = Math.max(0, stageSelIdx - cols); highlightStageSel(); AudioSys.menuMove(); }
@@ -1907,6 +1991,11 @@ const Game = (() => {
       keys[e.code] = true;
       if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) e.preventDefault();
 
+      if (state === "ending") {
+        if (e.code === "Enter" || e.code === "Space") advanceEnding();
+        return;
+      }
+
       if (e.code === "KeyM") { toggleMute(); return; }
       if (e.code === "KeyP" || e.code === "Escape") {
         if (state === "stagesel" && e.code === "Escape") { backToMenu(); return; }
@@ -1916,7 +2005,7 @@ const Game = (() => {
 
       if (state === "menu") {
         if (e.code === "ArrowUp" || e.code === "KeyW") { menuSelect(Math.max(0, menuIdx - 1)); AudioSys.menuMove(); }
-        if (e.code === "ArrowDown" || e.code === "KeyS") { menuSelect(Math.min(2, menuIdx + 1)); AudioSys.menuMove(); }
+        if (e.code === "ArrowDown" || e.code === "KeyS") { menuSelect(Math.min(3, menuIdx + 1)); AudioSys.menuMove(); }
         if (e.code === "ArrowLeft" || e.code === "KeyA") cycleDiff(-1);
         if (e.code === "ArrowRight" || e.code === "KeyD") cycleDiff(1);
         if (e.code === "Enter" || e.code === "Space") menuActivate(menuIdx);
@@ -1930,8 +2019,8 @@ const Game = (() => {
         return;
       }
       if (state === "stagesel") {
-        const maxSel = STAGES.length;
-        const cols = 5;
+        const maxSel = STAGES.length - 1;
+        const cols = 6;
         if (e.code === "ArrowLeft" || e.code === "KeyA") { stageSelIdx = Math.max(0, stageSelIdx - 1); highlightStageSel(); AudioSys.menuMove(); }
         if (e.code === "ArrowRight" || e.code === "KeyD") { stageSelIdx = Math.min(maxSel, stageSelIdx + 1); highlightStageSel(); AudioSys.menuMove(); }
         if (e.code === "ArrowUp" || e.code === "KeyW") { stageSelIdx = Math.max(0, stageSelIdx - cols); highlightStageSel(); AudioSys.menuMove(); }
@@ -1956,6 +2045,8 @@ const Game = (() => {
       b.addEventListener("click", () => menuActivate(+(b.dataset.mode)));
     });
     $("btn-next").addEventListener("click", () => { if (state === "clear") onClearConfirm(); });
+    const endingOv = $("ov-ending");
+    if (endingOv) endingOv.addEventListener("click", () => { if (state === "ending") advanceEnding(); });
     const clearCard = $("clear-card");
     if (clearCard) clearCard.addEventListener("click", (e) => {
       if (state !== "clear" || !clearRun || clearRun.ready) return;
@@ -2009,6 +2100,7 @@ const Game = (() => {
     refreshGamepadUi(0);
     refreshDiffRow();
     menuSelect(0);
+    refreshEndlessLock();
     syncHud();
     last = Date.now();
     requestAnimationFrame(frame);

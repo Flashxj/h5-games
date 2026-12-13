@@ -20,14 +20,14 @@ section("配置检查");
 
 const cfgCode = fs.readFileSync(path.join(__dirname, "js/config.js"), "utf8");
 const cfg = new Function(
-  cfgCode + "\nreturn { CFG, STAGES, STAGE_META, STAGE_ENEMIES, stageEnemies, stageMap, stageDiff, bossHp, isBossStage, stageMeta, mapPlayable };"
+  cfgCode + "\nreturn { CFG, STAGES, STAGE_META, STAGE_ENEMIES, stageEnemies, stageMap, stageDiff, bossHp, isBossStage, stageMeta, mapPlayable, mapHasOpenLane };"
 )();
 
 const { CFG, STAGES, STAGE_META, STAGE_ENEMIES, stageEnemies, stageMap, stageDiff, bossHp, isBossStage, stageMeta } = cfg;
 
-check("共 20 张手工关卡", STAGES.length === 20);
-check("关卡元数据 20 条", STAGE_META.length === 20);
-check("敌人构成表 20 条", STAGE_ENEMIES.length === 20);
+check("共 36 张手工关卡", STAGES.length === 36);
+check("关卡元数据 36 条", STAGE_META.length === 36);
+check("敌人构成表 36 条", STAGE_ENEMIES.length === 36);
 
 for (let s = 0; s < STAGES.length; s++) {
   const okDim = STAGES[s].length === 24 && STAGES[s].every(r => r.length === 24);
@@ -36,7 +36,7 @@ for (let s = 0; s < STAGES.length; s++) {
   check(`第 ${s + 1} 关字符合法 (0-5)`, okChar);
 }
 
-check("关卡名称唯一", new Set(STAGE_META.map(m => m.name)).size === 20);
+check("关卡名称唯一", new Set(STAGE_META.map(m => m.name)).size === 36);
 check("关卡名称非空", STAGE_META.every(m => m.name && m.sub));
 
 for (let s = 0; s < STAGES.length; s++) {
@@ -52,7 +52,7 @@ for (let s = 0; s < STAGES.length; s++) {
 
 check("Boss 血量随关卡递增", bossHp(3) < bossHp(7) && bossHp(7) < bossHp(11) && bossHp(11) < bossHp(15) && bossHp(15) < bossHp(19));
 check("手工 Boss 关索引", isBossStage(3) && isBossStage(7) && isBossStage(11) && isBossStage(15) && isBossStage(19));
-check("无尽模式 Boss 节奏 (24/29 索引)", isBossStage(24) && isBossStage(29) && !isBossStage(21));
+check("战役后段与无尽 Boss 节奏", isBossStage(23) && isBossStage(27) && isBossStage(31) && isBossStage(35) && !isBossStage(36) && isBossStage(40) && isBossStage(45));
 
 {
   let mono = true;
@@ -65,19 +65,20 @@ check("无尽模式 Boss 节奏 (24/29 索引)", isBossStage(24) && isBossStage(
 }
 
 {
-  const a = stageMap(25), b = stageMap(25);
+  const a = stageMap(36), b = stageMap(36);
   check("程序地图确定性生成", JSON.stringify(a) === JSON.stringify(b));
   check("程序地图 24x24", a.length === 24 && a.every(r => r.length === 24));
   check("程序地图字符合法", a.every(r => /^[0-5]+$/.test(r)));
   let allOk = true;
-  for (let s = 20; s < 38; s++) {
+  for (let s = 36; s < 54; s++) {
     const g = stageMap(s);
     if (!(g.length === 24 && g.every(r => r.length === 24 && /^[0-5]+$/.test(r)))) allOk = false;
     if (!cfg.mapPlayable(g.map(r => r.split("").map(Number)))) allOk = false;
   }
   check("无尽模式 18 张程序地图全部合法且连通", allOk);
-  check("无尽模式元数据", stageMeta(21).name.includes("无尽") && stageMeta(24).name.includes("领主"));
-  check("无尽模式敌人队列补足 20", stageEnemies(22).length === 20);
+  check("无尽模式元数据", stageMeta(36).name.includes("无尽") && stageMeta(40).name.includes("领主"));
+  check("无尽模式敌人队列补足 20", stageEnemies(36).length === 20);
+  check("无尽 Boss 队列截断为 12", stageEnemies(40).length === 12);
   {
     const m = cfgCode.match(/const POWERUP_WEIGHTS = \{([\s\S]*?)\};/);
     const body = m ? m[1] : "";
@@ -92,6 +93,7 @@ check("无尽模式 Boss 节奏 (24/29 索引)", isBossStage(24) && isBossStage(
 for (let s = 0; s < STAGES.length; s++) {
   const grid = STAGES[s].map(r => r.split("").map(Number));
   check(`第 ${s + 1} 关出生点连通基地区域`, cfg.mapPlayable(grid));
+  check(`第 ${s + 1} 关有不拆砖通路`, cfg.mapHasOpenLane(grid));
 }
 
 {
@@ -384,6 +386,60 @@ if (G) {
     advance(200);
     check("击败 Boss 后过关", G.debug().state === "clear");
   }
+
+  // ---- 战役最后一关 → 结局字幕（不进入下一关）----
+  G.debug().startStage(35);
+  advance(1600);
+  ticks(20);
+  {
+    const d = G.debug();
+    d.spawnQueue.length = 0;
+    for (const e of d.enemies) { e.alive = false; e.bullets.length = 0; e.dying = 0; }
+    d.enemies.length = 0;
+    ticks(5);
+  }
+  {
+    let guard = 0;
+    while (!G.debug().boss && G.debug().state === "play" && guard++ < 240) ticks(1);
+  }
+  check("结局关 Boss 登场", !!G.debug().boss && G.debug().stage === 35);
+  {
+    let guard = 0;
+    while (G.debug().boss && G.debug().boss.spawnFx > 0 && guard++ < 90) ticks(1);
+    const b = G.debug().boss;
+    if (b) b.hp = 1;
+    if (b && b.spawnFx <= 0) {
+      const gx = Math.floor(b.cx + 1), gy = Math.floor(b.cy + 1);
+      const m = G.debug().map;
+      if (m[gy] && m[gy][gx] !== undefined) m[gy][gx] = 0;
+      G.bulletHit({
+        x: b.cx + 1, y: b.cy + 1, dir: 2, owner: "player",
+        power: 1, speed: 0.1, dead: false,
+      });
+    }
+    guard = 0;
+    while (G.debug().state === "play" && guard++ < 200) ticks(1);
+    advance(200);
+  }
+  check("击败最后一关 Boss 后结算", G.debug().state === "clear" && G.debug().stage === 35);
+  advance(100);
+  key("Enter");
+  check("结局关结算未完成时确认只快进", G.debug().state === "clear" && G.debug().stage === 35);
+  key("Enter");
+  check("最后一关确认后进入结局且不进下一关", G.debug().state === "ending" && G.debug().stage === 35);
+  key("Enter");
+  advance(3200);
+  key("Enter");
+  advance(3200);
+  {
+    let guard = 0;
+    while (G.debug().state === "ending" && guard++ < 6) {
+      key("Enter");
+      advance(3200);
+    }
+  }
+  check("结局字幕结束后回到菜单", G.debug().state === "menu");
+  if (G.debug().state === "ending") G.debug().backToMenu();
 
   // ---- 基地被毁 → 游戏结束 ----
   G.debug().startStage(0);
