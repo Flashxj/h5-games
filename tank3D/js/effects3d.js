@@ -15,10 +15,14 @@ const Effects3D = (() => {
     const opacityAttr = new THREE.InstancedBufferAttribute(new Float32Array(PART_CAP), 1);
     opacityAttr.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute("instanceOpacity", opacityAttr);
+    // Three r170 已把 tonemapping_pars / colorspace_pars 注入片元前缀。
+    // 这里再 include 会重复定义，着色器编译失败，粒子整层不画，击毁看起来像直接消失。
     const partMat = new THREE.ShaderMaterial({
+      name: "fxParticles",
       transparent: true,
       depthWrite: false,
       fog: false,
+      toneMapped: true,
       vertexShader: `
         attribute float instanceOpacity;
         varying float vOp;
@@ -35,8 +39,6 @@ const Effects3D = (() => {
         }
       `,
       fragmentShader: `
-        #include <tonemapping_pars_fragment>
-        #include <colorspace_pars_fragment>
         varying float vOp;
         varying vec3 vColor;
         void main() {

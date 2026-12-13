@@ -317,6 +317,16 @@ const AudioSys = (() => {
     ], "square", 0.11),
 
     // ---- Boss 专属音效 ----
+    // 登场：低频砸地后接短警报动机（横幅预警仍用 alarm）
+    bossAppear: () => {
+      noise(0.42, 0.26, 1400, null, 80);
+      tone("triangle", 90, 32, 0.5, 0.2);
+      tone("square", 180, 55, 0.28, 0.1);
+      jingle([
+        [0, 0.12],
+        [N.C4, 0.1], [N.Gs4, 0.1], [N.C4, 0.1], [N.Ds4, 0.16], [N.Gs3, 0.22],
+      ], "square", 0.12);
+    },
     chargeWarn: () => {
       tone("sawtooth", 180, 640, 0.3, 0.12);
       tone("sawtooth", 180, 640, 0.3, 0.12, 0.36);

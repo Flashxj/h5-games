@@ -569,7 +569,7 @@ if (G) {
     let audioSafe = true;
     try {
       AS.setVolume(0.5); AS.startBgm("battle"); AS.stopBgm();
-      AS.chargeWarn(); AS.chargeRush(); AS.summon(); AS.ringShot(); AS.hiScore();
+      AS.bossAppear(); AS.chargeWarn(); AS.chargeRush(); AS.summon(); AS.ringShot(); AS.hiScore();
     } catch (e) { audioSafe = false; console.log("  异常: " + e.message); }
     check("音频模块无头环境空安全", audioSafe);
   }

@@ -335,8 +335,7 @@ const Game = (() => {
     enemies.push(e);
     boss = e;
     FX.explosion(13, 2, true, "#c04a55");
-    AudioSys.spawn();
-    AudioSys.alarm();
+    AudioSys.bossAppear();
     syncHud();
   }
 
