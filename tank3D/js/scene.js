@@ -161,6 +161,18 @@ const Scene3D = (() => {
       return finishTex(tex, wrap);
     }
 
+    /** 画笔内容按 3×3 平移复制绘制：越边图案在对侧补全，贴图四向无缝 */
+    function drawWrapped(ctx, s, fn) {
+      for (let ox = -1; ox <= 1; ox++) {
+        for (let oy = -1; oy <= 1; oy++) {
+          ctx.save();
+          ctx.translate(ox * s, oy * s);
+          fn(ctx);
+          ctx.restore();
+        }
+      }
+    }
+
     function makeDataTexture(size, fill, srgb, wrap) {
       const c = document.createElement("canvas");
       c.width = c.height = size;
@@ -396,37 +408,35 @@ const Scene3D = (() => {
     const grassTex = makeDrawTexture(TEX, (ctx, s) => {
       ctx.fillStyle = "#2a3824";
       ctx.fillRect(0, 0, s, s);
-      for (let i = 0; i < 26; i++) {
-        const n = hash01(i * 2.3);
-        ctx.fillStyle = n > 0.5 ? "#245a30" : "#1c4424";
-        ctx.beginPath();
-        ctx.ellipse(
-          hash01(i * 4.1) * s, hash01(i * 7.7) * s,
-          18 + n * 28, 12 + n * 16, n * 3, 0, Math.PI * 2
-        );
-        ctx.fill();
-      }
-      for (let i = 0; i < 150; i++) {
-        const n = hash01(i * 1.7);
-        const x = n * s;
-        const y = hash01(i * 4.3) * s;
-        const h = 12 + hash01(i + 5) * 28;
-        const lean = (hash01(i + 9) - 0.5) * 14;
-        ctx.strokeStyle = i % 5 === 0 ? "#8fbe55" : i % 3 ? "#3e9a46" : "#2c6e34";
-        ctx.lineWidth = 1.2 + hash01(i + 1) * 1.6;
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.quadraticCurveTo(x + lean, y - h * 0.55, x + lean * 0.6, y - h);
-        ctx.stroke();
-      }
-      for (let i = 0; i < 10; i++) {
-        const x = 20 + hash01(i * 6) * (s - 40);
-        const y = 20 + hash01(i * 3.3) * (s - 40);
-        ctx.fillStyle = i % 2 ? "#d2e06a" : "#e8d070";
-        ctx.beginPath();
-        ctx.arc(x, y, 2.2, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      // 跨边循环绘制：色斑与草叶越边时在对侧补画，相邻草皮才能严丝合缝
+      drawWrapped(ctx, s, (ctx) => {
+        for (let i = 0; i < 26; i++) {
+          const n = hash01(i * 2.3);
+          ctx.fillStyle = n > 0.5 ? "#245a30" : "#1c4424";
+          ctx.beginPath();
+          ctx.ellipse(
+            hash01(i * 4.1) * s, hash01(i * 7.7) * s,
+            18 + n * 28, 12 + n * 16, n * 3, 0, Math.PI * 2
+          );
+          ctx.fill();
+        }
+        // 草叶从根部向随机方向倒伏，避免整片草坪出现统一的梳向
+        for (let i = 0; i < 170; i++) {
+          const n = hash01(i * 1.7);
+          const x = n * s;
+          const y = hash01(i * 4.3) * s;
+          const h = 10 + hash01(i + 5) * 26;
+          const dir = hash01(i * 3.9) * Math.PI * 2;
+          const mx = x + Math.cos(dir) * h * 0.5 + (hash01(i + 9) - 0.5) * 10;
+          const my = y + Math.sin(dir) * h * 0.5;
+          ctx.strokeStyle = i % 5 === 0 ? "#8fbe55" : i % 3 ? "#3e9a46" : "#2c6e34";
+          ctx.lineWidth = 1.2 + hash01(i + 1) * 1.6;
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.quadraticCurveTo(mx, my, x + Math.cos(dir) * h, y + Math.sin(dir) * h);
+          ctx.stroke();
+        }
+      });
     });
     const grassNormal = makeNormalMap(TEX, grassHeight, 1.6, false);
 
@@ -741,10 +751,10 @@ const Scene3D = (() => {
         shininess: 110, specular: new THREE.Color(0xc5e6ff),
         transparent: true, opacity: 0.9, depthWrite: false,
       }), false, 2),
-      grassBase: makeLayer(new THREE.BoxGeometry(0.92, 0.05, 0.92), new THREE.MeshLambertMaterial({
+      grassBase: makeLayer(new THREE.BoxGeometry(1.0, 0.05, 1.0), new THREE.MeshLambertMaterial({
         color: 0x2a3824,
       }), false, 0),
-      grassTop: makeLayer(new THREE.PlaneGeometry(0.96, 0.96), new THREE.MeshLambertMaterial({
+      grassTop: makeLayer(new THREE.PlaneGeometry(1.0, 1.0), new THREE.MeshLambertMaterial({
         map: grassTex, normalMap: grassNormal, normalScale: nsGrass,
       }), false, 0),
       grassTuftA: makeLayer(new THREE.PlaneGeometry(0.86, 0.78), tuftMat, false, 1, false),
@@ -841,9 +851,10 @@ const Scene3D = (() => {
         water = true;
         waterList.push({ x, y });
       } else if (t === TILE.GRASS) {
-        const yaw = hash01(x * 19.1 + y * 7.3) * Math.PI;
-        parts.push(addPart(layers.grassBase, x, y, 0.025, 0, yaw));
-        parts.push(addPart(layers.grassTop, x, y, 0.07, -Math.PI / 2, yaw));
+        // 草皮满格铺设、统一朝向：无缝贴图才能跨格连续；随机旋转只会让每格边界错乱
+        parts.push(addPart(layers.grassBase, x, y, 0.025, 0, 0));
+        parts.push(addPart(layers.grassTop, x, y, 0.07, -Math.PI / 2, 0));
+        const yaw = hash01(x * 19.1 + y * 7.3) * Math.PI; // 随机朝向只留给立体草丛
         parts.push(addPart(layers.grassTuftA, x, y, 0.42, 0, yaw));
         parts.push(addPart(layers.grassTuftB, x, y, 0.42, 0, yaw + Math.PI * 0.5));
         grassKey = x + "," + y;
