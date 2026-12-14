@@ -26,11 +26,11 @@ const levelCode = fs.readFileSync(path.join(__dirname, 'js/level.js'), 'utf8');
   const cfg = new Function(
     configCode + '\nreturn { COLS, ROWS, CELL, FUSE_TIME, FLAME_TIME, BASE_SPEED, MAX_SPEED, SPEED_STEP, BASE_RANGE, MAX_RANGE, MAX_BOMBS, SPAWN_INVULN, START_LIVES, MAX_LIVES, LEVEL_TIME, MAX_ENEMIES, PONTAN_COUNT, CLOCK_TIME, STAR_TIME, GOLD_SCORE, BOMB_KICK_SPEED, POWERUP_POOL, DX, DY, ENEMY, TICK_MS };'
   )();
-  check('地图尺寸 25×17（3D 扩大版）', cfg.COLS === 25 && cfg.ROWS === 17);
+  check('地图尺寸 21×13（紧凑版）', cfg.COLS === 21 && cfg.ROWS === 13);
   check('固定时间步 = 1000/60', Math.abs(cfg.TICK_MS - 1000 / 60) < 1e-9);
   check('FC 初始火力 = 1', cfg.BASE_RANGE === 1);
   check('初始生命 = 3', cfg.START_LIVES === 3);
-  check('限时 240 秒', cfg.LEVEL_TIME === 240);
+  check('限时 200 秒', cfg.LEVEL_TIME === 200);
   check('同屏敌人上限 12', cfg.MAX_ENEMIES === 12);
   check('道具池含 13 种',
     ['B', 'F', 'S', 'R', 'W', 'P', 'V', 'C', 'L', 'K', 'X', 'I', 'G'].every(k => cfg.POWERUP_POOL.includes(k)));
@@ -48,8 +48,8 @@ const levelCode = fs.readFileSync(path.join(__dirname, 'js/level.js'), 'utf8');
     for (let i = 0; i < 30; i++) {
       lvl.build();
       const cnt = { hard: 0, brick: 0, floor: 0 };
-      for (let y = 0; y < 17; y++)          // 字面量：外层作用域无 COLS/ROWS
-        for (let x = 0; x < 25; x++) {
+      for (let y = 0; y < 13; y++)          // 字面量：外层作用域无 COLS/ROWS
+        for (let x = 0; x < 21; x++) {
           const c = lvl.cell(x, y);
           if (c === 1) cnt.hard++;
           else if (c === 2) cnt.brick++;

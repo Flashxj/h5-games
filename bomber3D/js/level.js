@@ -52,7 +52,7 @@ const Level = (() => {
       if (bi >= 0) bricks.splice(bi, 1);
     }
 
-    // 每关 3~4 个道具（地图扩大后相应加密）
+    // 每关 3~4 个道具（比 2D 版地图略大，适当加密）
     const nItems = 3 + (Math.random() < 0.5 ? 1 : 0);
     const kinds = POWERUP_POOL;
     for (let i = 0; i < nItems && bricks.length; i++) {

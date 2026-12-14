@@ -41,7 +41,7 @@ const Scene3D = (() => {
     renderer.setPixelRatio(qs.pixelRatio);
     renderer.shadowMap.enabled = qs.shadows;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    // 草绿战场
+    // 草绿底色（天空穹顶几乎全覆盖，仅作兜底）
     renderer.setClearColor(0x6e8a4e, 1);
 
     const scene = new THREE.Scene();
@@ -142,32 +142,6 @@ const Scene3D = (() => {
       const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
       return x - Math.floor(x);
     }
-    function hash2(ix, iy) {
-      const s = Math.sin(ix * 127.1 + iy * 311.7) * 43758.5453;
-      return s - Math.floor(s);
-    }
-
-    /** 周期噪声，保证贴图无缝 */
-    function vnoise(x, y, period) {
-      const x0 = Math.floor(x), y0 = Math.floor(y);
-      const fx = x - x0, fy = y - y0;
-      const ux = fx * fx * (3 - 2 * fx);
-      const uy = fy * fy * (3 - 2 * fy);
-      const h = (ix, iy) => hash2(((ix % period) + period) % period, ((iy % period) + period) % period);
-      const a = h(x0, y0), b = h(x0 + 1, y0), c = h(x0, y0 + 1), d = h(x0 + 1, y0 + 1);
-      return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
-    }
-
-    function fbm(x, y, period) {
-      let v = 0, amp = 0.55, f = 1, p = period;
-      for (let i = 0; i < 4; i++) {
-        v += amp * vnoise(x * f, y * f, p);
-        f *= 2;
-        amp *= 0.5;
-        p *= 2;
-      }
-      return v;
-    }
 
     function finishTex(tex, wrap) {
       tex.anisotropy = aniso;
@@ -227,32 +201,6 @@ const Scene3D = (() => {
     }
 
     function clampByte(v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
-
-    // ---- 草地贴图（棋盘深浅绿 + 细碎草叶） ----
-    const grassTex = makeDrawTexture(TEX, (ctx, s) => {
-      for (let i = 0; i < 40; i++) {
-        const n = hash01(i * 2.3);
-        ctx.fillStyle = n > 0.5 ? '#79c95a' : '#6db84f';
-        ctx.beginPath();
-        ctx.ellipse(hash01(i * 4.1) * s, hash01(i * 7.7) * s, 20 + n * 30, 14 + n * 20, n * 3, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      for (let i = 0; i < 160; i++) {
-        const n = hash01(i * 1.7);
-        const x = n * s, y = hash01(i * 4.3) * s;
-        const h = 10 + hash01(i + 5) * 22;
-        const lean = (hash01(i + 9) - 0.5) * 12;
-        ctx.strokeStyle = i % 5 === 0 ? '#a2e07a' : i % 3 ? '#82cc5c' : '#5fa842';
-        ctx.lineWidth = 1.2 + hash01(i + 1) * 1.4;
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.quadraticCurveTo(x + lean, y - h * 0.55, x + lean * 0.6, y - h);
-        ctx.stroke();
-      }
-    }, true);
-    grassTex.repeat.set(W / 3, H / 3);
-    const grassNormal = makeNormalMap(TEX, (x, y, s) => 0.4 + fbm((x / s) * 3, (y / s) * 3, 3) * 0.35, 1.6, true);
-    grassNormal.repeat.copy(grassTex.repeat);
 
     // ---- 砖块贴图（沿用 tank3D 的砌砖绘制，颜色偏暖红） ----
     const BRICK_COLS = 8, BRICK_ROWS = 8;
@@ -350,10 +298,10 @@ const Scene3D = (() => {
     }, true, false);
     const steelNormal = makeNormalMap(TEX, steelHeight, 2.6, false);
 
-    // ---- 地面 ----
+    // ---- 地面（纯色地板：单色 Lambert 材质，层次交给阴影与雾） ----
     const ground = new THREE.Mesh(
       new THREE.BoxGeometry(W, 0.4, H),
-      new THREE.MeshLambertMaterial({ map: grassTex, normalMap: grassNormal })
+      new THREE.MeshLambertMaterial({ color: FLOOR_COLOR })
     );
     ground.position.set(W / 2, -0.2, H / 2);
     ground.receiveShadow = true;
