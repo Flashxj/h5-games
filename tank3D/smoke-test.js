@@ -251,7 +251,7 @@ const stubRender = {
   drawEagle() {}, drawPowerup() {}, drawMenuBg() {}, setRespawnHints() {},
 };
 
-let G = null, FXRef = null;
+let G = null, FXRef = null, AudioRef = null;
 if (allExist) {
   const code = files.map(f => fs.readFileSync(path.join(__dirname, f), "utf8")).join("\n;\n");
   const run = new Function(
@@ -271,6 +271,7 @@ if (allExist) {
   const ex = win.__exports;
   G = ex && ex.Game;
   FXRef = stubFX;
+  AudioRef = ex && ex.AudioSys;
   check("模块全部加载无异常", !loadErr && !!G && !!FXRef);
 }
 
@@ -287,6 +288,12 @@ if (G) {
     pastShopIntro();
   };
 
+  const originalStartBgm = AudioRef.startBgm;
+  const originalStopBgm = AudioRef.stopBgm;
+  const bgmStarts = [];
+  AudioRef.startBgm = (name) => bgmStarts.push(name);
+  AudioRef.stopBgm = () => {};
+
   // 3D 版由 main.js 调 Game.init；冒烟测试直接初始化
   G.init();
   ticks(5);
@@ -295,10 +302,17 @@ if (G) {
   // 菜单 → 战前商店 → 过场 → 战斗
   key("Enter");
   check("回车进入第 1 关商店", G.debug().state === "shop" && G.debug().stage === 0);
+  check("战前补给不提前播放关卡音乐", bgmStarts.length === 0);
+  check("战前补给时隐藏战场关卡标题", elCache.get("board-stage-title").style.display === "none");
   leaveShop();
   check("商店确认后进入过场", G.debug().state === "intro");
+  check("确认补给后才播放关卡音乐", bgmStarts.length === 1 && bgmStarts[0] === "battle");
   advance(1600);
   check("过场结束进入战斗", G.debug().state === "play");
+  check("战斗 HUD 显示本关标题", elCache.get("board-stage-title").textContent === "第 1 关 · 经典演武场"
+    && elCache.get("board-stage-title").style.display === "block");
+  AudioRef.startBgm = originalStartBgm;
+  AudioRef.stopBgm = originalStopBgm;
 
   // 标准难度外围工事：两翼侧幕 + 二线砖幕（基地护墙保持经典布局）
   {
@@ -1080,6 +1094,9 @@ if (G) {
   const htmlIds = new Set([...html.matchAll(/id="([^"]+)"/g)].map(m => m[1]));
   const missing = [...requestedIds].filter(id => !htmlIds.has(id));
   check(`HTML 包含全部脚本引用的元素 ID（缺失: ${missing.join(",") || "无"}）`, missing.length === 0);
+  check("关卡标题位于右上统计下方且不在战场 HUD 内",
+    html.indexOf('id="board-stage-title"') < html.indexOf('id="board-hud-tr"')
+      && html.includes('class="top-right-info"'));
   check("HTML 含战前商店与左右 HUD", html.includes('id="ov-shop"') && html.includes("pilot-block") && html.includes("board-hud-tr"));
   for (const f of files) {
     check(`HTML 引用脚本: ${f}`, html.includes(f));

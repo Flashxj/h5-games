@@ -292,11 +292,11 @@ const Game = (() => {
     $("intro-name").textContent = meta.name;
     $("intro-sub").textContent = meta.sub + (meta.boss ? " · BOSS 关" : "");
     openShop();
-    AudioSys.startBgm("battle");
   }
 
   function openShop() {
     state = "shop";
+    AudioSys.stopBgm();
     shopSel = [0, 0];
     if (introTimer) { clearTimeout(introTimer); introTimer = 0; }
     hideAllExcept("ov-shop");
@@ -306,6 +306,7 @@ const Game = (() => {
 
   function beginIntro() {
     state = "intro";
+    AudioSys.startBgm("battle");
     hideAllExcept("ov-intro");
     if (introTimer) clearTimeout(introTimer);
     introTimer = setTimeout(() => {
@@ -1862,6 +1863,11 @@ const Game = (() => {
     $("hud-stage").textContent = state === "menu" ? "-" : stageTitle(stage);
     $("hud-best").textContent = bestTitle();
     $("hud-diff").textContent = diffPreset().label;
+    const boardStageTitle = $("board-stage-title");
+    if (boardStageTitle) {
+      boardStageTitle.textContent = stageTitle(stage) + " · " + stageMeta(stage).name;
+      boardStageTitle.style.display = state === "play" || state === "paused" ? "block" : "none";
+    }
     let remain = spawnQueue.length + (boss && boss.alive ? 1 : 0);
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];

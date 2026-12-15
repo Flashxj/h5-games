@@ -47,10 +47,13 @@ const Scene3D = (() => {
     const scene = new THREE.Scene();
     scene.fog = new THREE.FogExp2(0xa09078, 0.0032);
 
-    const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 140);
+    const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 220);
+    // 俯角沿用最初机位（高 26.5、后移 21）。具体落点由 frameBattlefield 按画布宽高比装下整张地图。
+    const CAM_PITCH = Math.atan2(26.5, 21);
     const camHome = new THREE.Vector3(W / 2, 26.5, H / 2 + 21);
+    const lookHome = new THREE.Vector3(CENTER.x, 0, CENTER.z);
     camera.position.copy(camHome);
-    camera.lookAt(CENTER);
+    camera.lookAt(lookHome);
     camera.up.set(0, 1, 0);
 
     // ---- 天空穹顶 ----
@@ -1188,12 +1191,87 @@ const Scene3D = (() => {
     let shakeOff = { x: 0, y: 0 };
     let animT = 0; // flushEntities / endFrame 共用（闭包，create 返回后才调用）
 
+    /**
+     * 透视俯视下近端更宽。左右和远端墙留在画面内；
+     * 下沿只保留近端钢墙，墙外的土可以出画，省出的高度用来把战场拉近。
+     */
+    function frameBattlefield(aspect) {
+      const safeAspect = aspect > 0.2 && aspect < 5 ? aspect : 1;
+      const cssH = wrap.clientHeight || 640;
+      const edgeInset = 18 / (cssH * 0.5);
+      const margin = Math.min(0.96, Math.max(0.82, 1 - edgeInset));
+      // 钢墙贴底，只躲开圆角，不再为墙下的土留白
+      const bottomLimit = Math.min(0.99, Math.max(margin, 1 - 12 / (cssH * 0.5)));
+      const pad = 0.2;
+      const wallZ = H - 0.5 + 0.47;
+      const wallTop = 0.7;
+      const sinP = Math.sin(CAM_PITCH);
+      const cosP = Math.cos(CAM_PITCH);
+      const tmp = new THREE.Vector3();
+      const xs = [-pad, W + pad];
+      const ys = [0, wallTop];
+
+      function measure(dist, lookZ) {
+        camera.up.set(0, 1, 0);
+        camera.position.set(W / 2, sinP * dist, lookZ + cosP * dist);
+        camera.lookAt(W / 2, 0, lookZ);
+        camera.aspect = safeAspect;
+        camera.updateProjectionMatrix();
+        camera.updateMatrixWorld(true);
+        let maxAx = 0, maxY = -2, nearMin = 2;
+        for (let yi = 0; yi < ys.length; yi++) {
+          for (let xi = 0; xi < xs.length; xi++) {
+            tmp.set(xs[xi], ys[yi], -pad).project(camera);
+            maxAx = Math.max(maxAx, Math.abs(tmp.x));
+            if (tmp.y > maxY) maxY = tmp.y;
+            tmp.set(xs[xi], ys[yi], wallZ).project(camera);
+            maxAx = Math.max(maxAx, Math.abs(tmp.x));
+            if (tmp.y < nearMin) nearMin = tmp.y;
+          }
+        }
+        return { maxAx, maxY, nearMin };
+      }
+
+      let best = null;
+      const lookLo = H * 0.34;
+      const lookHi = H * 0.74;
+      const steps = 32;
+      for (let i = 0; i <= steps; i++) {
+        const lookZ = lookLo + (lookHi - lookLo) * (i / steps);
+        let lo = 14;
+        let hi = 110;
+        let fit = null;
+        for (let n = 0; n < 18; n++) {
+          const dist = (lo + hi) * 0.5;
+          const m = measure(dist, lookZ);
+          const inside = m.maxAx <= margin && m.maxY <= margin && m.nearMin >= -bottomLimit;
+          if (inside) { fit = dist; hi = dist; }
+          else lo = dist;
+        }
+        if (fit == null) continue;
+        const m = measure(fit, lookZ);
+        // 钢墙尽量贴住下沿，贴住之后再选更近的机位
+        const lower = !best || m.nearMin < best.nearMin - 0.012;
+        const closer = best && Math.abs(m.nearMin - best.nearMin) <= 0.012 && fit < best.dist;
+        if (lower || closer) {
+          best = { dist: fit, lookZ, nearMin: m.nearMin };
+        }
+      }
+      if (!best) return;
+      camHome.set(W / 2, sinP * best.dist, best.lookZ + cosP * best.dist);
+      lookHome.set(W / 2, 0, best.lookZ);
+      camera.up.set(0, 1, 0);
+      camera.position.copy(camHome);
+      camera.lookAt(lookHome);
+      camera.aspect = safeAspect;
+      camera.updateProjectionMatrix();
+    }
+
     function resize() {
       const w = wrap.clientWidth || 640;
       const h = wrap.clientHeight || 640;
       renderer.setSize(w, h, false);
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
+      frameBattlefield(w / h);
       hud.setSize(w, h);
     }
 
@@ -1223,7 +1301,7 @@ const Scene3D = (() => {
           camHome.y,
           camHome.z + shakeOff.y * 8
         );
-        camera.lookAt(CENTER.x + shakeOff.x * 2, 0, CENTER.z + shakeOff.y * 2);
+        camera.lookAt(lookHome.x + shakeOff.x * 2, lookHome.y, lookHome.z + shakeOff.y * 2);
         renderer.render(scene, camera);
         hud.render(camera, FX.getTexts(), respawnHints);
       },
