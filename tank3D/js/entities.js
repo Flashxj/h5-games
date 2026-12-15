@@ -43,6 +43,7 @@ class Tank {
     this.cooldown = 0;
     this.lives = 0;
     this.score = 0;
+    this.bag = [];            // 战前购买的道具队列（最多 CFG.BAG_SLOTS）
     this.boostTimer = 0;      // 疾行靴剩余帧
     this.rapidTimer = 0;      // 连射匣剩余帧
 

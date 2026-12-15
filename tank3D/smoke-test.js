@@ -154,10 +154,13 @@ function makeEl(tag) {
     appendChild(c) { el.children.push(c); return c; },
     remove() {},
     setAttribute() {},
+    querySelectorAll() { return []; },
+    querySelector() { return null; },
     getBoundingClientRect() { return { left: 0, top: 0, width: 100, height: 100 }; },
     getContext() { return makeCtxStub(el); },
     setPointerCapture() {},
   };
+  Object.defineProperty(el, "childElementCount", { get() { return el.children.length; } });
   return el;
 }
 
@@ -274,15 +277,26 @@ if (allExist) {
 if (G) {
   const key = (code, type) => win.dispatch(type || "keydown", { code });
   const up = (code) => win.dispatch("keyup", { code });
+  const leaveShop = () => { if (G.debug().state === "shop") G.debug().confirmShop(); };
+  const pastShopIntro = () => {
+    leaveShop();
+    if (G.debug().state === "intro") advance(1600);
+  };
+  const startPlay = (n) => {
+    G.debug().startStage(n);
+    pastShopIntro();
+  };
 
   // 3D 版由 main.js 调 Game.init；冒烟测试直接初始化
   G.init();
   ticks(5);
   check("初始状态为菜单", G.debug().state === "menu");
 
-  // 菜单 → 开始单人游戏
+  // 菜单 → 战前商店 → 过场 → 战斗
   key("Enter");
-  check("回车进入第 1 关过场", G.debug().state === "intro" && G.debug().stage === 0);
+  check("回车进入第 1 关商店", G.debug().state === "shop" && G.debug().stage === 0);
+  leaveShop();
+  check("商店确认后进入过场", G.debug().state === "intro");
   advance(1600);
   check("过场结束进入战斗", G.debug().state === "play");
 
@@ -321,8 +335,7 @@ if (G) {
 
   // 若模拟期间意外结束，重置到战斗状态再继续
   if (G.debug().state !== "play") {
-    G.debug().startStage(1);
-    advance(1600);
+    startPlay(1);
   }
 
   // 移动输入
@@ -344,7 +357,8 @@ if (G) {
   key("Enter");
   check("结算未完成时确认只快进", G.debug().state === "clear" && G.debug().stage === 0);
   key("Enter");
-  check("快进后再确认进入下一关", G.debug().stage === 1 && G.debug().state === "intro");
+  check("快进后再确认进入下一关商店", G.debug().stage === 1 && G.debug().state === "shop");
+  leaveShop();
   advance(1600);
 
   // 暂停 / 恢复
@@ -355,8 +369,7 @@ if (G) {
   check("P 键恢复", G.debug().state === "play");
 
   // ---- Boss 关流程 ----
-  G.debug().startStage(3);
-  advance(1600);
+  startPlay(3);
   ticks(30);
   {
     const d = G.debug();
@@ -388,8 +401,7 @@ if (G) {
   }
 
   // ---- 战役最后一关 → 结局字幕（不进入下一关）----
-  G.debug().startStage(35);
-  advance(1600);
+  startPlay(35);
   ticks(20);
   {
     const d = G.debug();
@@ -442,8 +454,7 @@ if (G) {
   if (G.debug().state === "ending") G.debug().backToMenu();
 
   // ---- 基地被毁 → 游戏结束 ----
-  G.debug().startStage(0);
-  advance(1600);
+  startPlay(0);
   ticks(60);
   {
     const d = G.debug();
@@ -453,7 +464,9 @@ if (G) {
   }
   check("基地被毁后游戏结束", G.debug().state === "over");
   key("Enter");
-  check("回车重开本关", G.debug().state === "intro");
+  check("回车重开本关进商店", G.debug().state === "shop");
+  leaveShop();
+  check("商店后进入过场", G.debug().state === "intro");
   check("重开后基地之鹰复活", G.debug().eagle.dead === false);
 
   // ---- 关卡选择流程 ----
@@ -463,13 +476,12 @@ if (G) {
   key("ArrowDown"); key("ArrowDown"); key("Enter");
   check("打开关卡选择", G.debug().state === "stagesel");
   key("ArrowRight"); key("Enter");
-  check("选择关卡后开始", G.debug().state === "intro" && G.debug().stage === 1);
+  check("选择关卡后进入商店", G.debug().state === "shop" && G.debug().stage === 1);
 
   // ---- 砖墙耐久：完整砖 2 次命中，穿甲弹一发 ----
   G.debug().backToMenu();
   ticks(5);
-  G.debug().startStage(0);
-  advance(1600);
+  startPlay(0);
   {
     const m = G.debug().map;
     m[10][10] = 1;
@@ -489,7 +501,7 @@ if (G) {
   G.debug().backToMenu();
   ticks(5);
   G.debug().startGame(2);
-  advance(1600);
+  pastShopIntro();
   ticks(60);
   {
     const d = G.debug();
@@ -552,7 +564,9 @@ if (G) {
     check("A 键确认进入双人选关", G.debug().state === "stagesel");
     // 再 A 确认第 1 关
     press(pad1, 0); ticks(1); lift(pad1, 0); ticks(1);
-    check("选关确认后进入过场", G.debug().state === "intro");
+    check("选关确认后进入商店", G.debug().state === "shop");
+    leaveShop();
+    check("商店后进入过场", G.debug().state === "intro");
     advance(1600);
     ticks(45); // 出生动画 30 帧 + 余量
     check("过场后进入战斗", G.debug().state === "play");
@@ -587,27 +601,35 @@ if (G) {
     press(pad1, 9); ticks(1); lift(pad1, 9); ticks(1);
     check("Start 键恢复", G.debug().state === "play");
 
-    // 2 号手柄 → P1（补位：键盘玩家仍可同时用键盘）
+    // 双手柄：①→P1 · ②→P2
     const pad2 = mkPad(1);
     GI.injectPads([pad1, pad2]);
     ticks(1);
     check("双手柄连接", G.debug().gamepads.count === 2);
     const cy0b = G.debug().players[0].cy;
+    const cy1b = G.debug().players[1].cy;
+    pad1.axes[1] = -1; ticks(3); pad1.axes[1] = 0; ticks(1);
+    check("1 号手柄驱动 P1 上移", G.debug().players[0].cy < cy0b);
     pad2.axes[1] = -1; ticks(3); pad2.axes[1] = 0; ticks(1);
-    check("2 号手柄左摇杆驱动 P1 上移", G.debug().players[0].cy < cy0b);
+    check("2 号手柄驱动 P2 上移", G.debug().players[1].cy < cy1b);
+    press(pad1, 0); ticks(1); lift(pad1, 0); ticks(1);
+    check("1 号手柄 A 键给 P1 开火", G.debug().players[0].bullets.length > 0);
     press(pad2, 0); ticks(1); lift(pad2, 0); ticks(1);
-    check("2 号手柄 A 键开火", G.debug().players[0].bullets.length > 0);
+    check("2 号手柄 A 键给 P2 开火", G.debug().players[1].bullets.length > 0);
 
-    // 断开 2 号手柄：其输入立即失效
+    // 断开 2 号手柄：回到单手柄→P2，P1 改由键盘
     GI.injectPads([pad1]);
     ticks(1);
     check("断开 2 号手柄被检测", G.debug().gamepads.count === 1);
+    const cxP2 = G.debug().players[1].cx;
+    pad1.axes[0] = 1; ticks(3); pad1.axes[0] = 0; ticks(1);
+    check("单手柄重新驱动 P2", G.debug().players[1].cx > cxP2);
     const cxP1 = G.debug().players[0].cx;
     pad2.axes[0] = 1; // 已断开手柄的输入应无效
     ticks(3);
     check("断开的手柄不再驱动 P1", Math.abs(G.debug().players[0].cx - cxP1) < 1e-9);
 
-    // 键盘与手柄并存
+    // 键盘与手柄并存（P1 键盘 + P2 手柄）
     const cy1 = G.debug().players[0].cy;
     key("KeyW"); ticks(2); up("KeyW");
     check("键盘与手柄输入并存", G.debug().players[0].cy < cy1);
@@ -643,7 +665,7 @@ if (G) {
 
   // 难度作用于生命数
   G.debug().startGame(1);
-  advance(1600);
+  pastShopIntro();
   check("简单难度 5 条命", G.debug().players[0].lives === 5);
   check("流场已生成", G.debug().flowReady);
 
@@ -683,7 +705,7 @@ if (G) {
   // 玩家多格 HP：未扣完血量不掉命
   {
     G.debug().startGame(1);
-    advance(1600);
+    pastShopIntro();
     const d = G.debug();
     const p = d.players[0];
     p.shield = 0;
@@ -704,7 +726,7 @@ if (G) {
   // 过关各 +1 命
   {
     G.debug().startGame(1);
-    advance(1600);
+    pastShopIntro();
     const before = G.debug().players[0].lives;
     const d = G.debug();
     d.spawnQueue.length = 0;
@@ -720,7 +742,7 @@ if (G) {
   // 双人借命：P1 无剩余命时可消耗 P2 的命重生
   {
     G.debug().startGame(2);
-    advance(1600);
+    pastShopIntro();
     const d = G.debug();
     d.players[0].shield = 0;
     d.players[0].spawnFx = 0;
@@ -749,7 +771,7 @@ if (G) {
   key("ArrowRight");
   check("右方向键切到困难", G.debug().difficulty === "hard");
   G.debug().startGame(1);
-  advance(1600);
+  pastShopIntro();
   {
     const m = G.debug().map;
     check("困难难度外围轻工事", m[19][12] === 1 && m[19][13] === 1 && m[17][11] === 0);
@@ -762,8 +784,7 @@ if (G) {
   check("切回简单难度", G.debug().difficulty === "easy");
 
   // Boss 差异化：第 4 关冲撞型 + 冲锋状态机
-  G.debug().startStage(3);
-  advance(1600);
+  startPlay(3);
   {
     const d = G.debug();
     d.spawnQueue.length = 0;
@@ -794,8 +815,7 @@ if (G) {
   // Boss 差异化：第 8 关召唤型 + 增援
   G.debug().backToMenu();
   ticks(5);
-  G.debug().startStage(7);
-  advance(1600);
+  startPlay(7);
   {
     const d = G.debug();
     d.spawnQueue.length = 0;
@@ -819,8 +839,7 @@ if (G) {
   // Boss 差异化：第 12 关弹幕型 + 旋转弹幕
   G.debug().backToMenu();
   ticks(5);
-  G.debug().startStage(11);
-  advance(1600);
+  startPlay(11);
   {
     const d = G.debug();
     d.spawnQueue.length = 0;
@@ -845,8 +864,7 @@ if (G) {
   // 排行榜：游戏结束时记录
   G.debug().backToMenu();
   ticks(5);
-  G.debug().startStage(0);
-  advance(1600);
+  startPlay(0);
   {
     const d = G.debug();
     G.bulletHit({ x: d.eagle.cx + 1, y: d.eagle.cy + 1, dir: 2, owner: "enemy", power: 1, speed: 0.1, dead: false });
@@ -865,7 +883,7 @@ if (G) {
     check("排行榜按分数降序", scores.every((s, i) => i === 0 || scores[i - 1].score >= s.score));
   }
   key("Enter");
-  advance(1600);
+  pastShopIntro();
   check("回车重开后回到战斗", G.debug().state === "play");
 
   // DIFFICULTY 含 maxHp
@@ -892,8 +910,7 @@ if (G) {
   {
     G.debug().backToMenu();
     ticks(5);
-    G.debug().startStage(0);
-    advance(1600);
+    startPlay(0);
     const d = G.debug();
     const p = d.players[0];
     const m = d.map;
@@ -947,8 +964,7 @@ if (G) {
     check("转角磁吸侧滑配置", CFG.ASSIST_NUDGE >= 0.18 && CFG.ASSIST_RANGE >= 0.35);
     G.debug().backToMenu();
     ticks(5);
-    G.debug().startStage(0);
-    advance(1600);
+    startPlay(0);
     const d = G.debug();
     const p = d.players[0];
     const m = d.map;
@@ -984,12 +1000,87 @@ if (G) {
     check("通道测试后仍在战斗", d.state === "play");
   }
 
+  // ---- 关前商店 / 背包道具 ----
+  section("关前商店");
+  {
+    const prices = win.__exports.CFG.SHOP_PRICES;
+    check("商店价格表齐全", !!prices && prices.heal === 800 && prices.life === 3000 && prices.bomb === 2500);
+    check("背包格数配置", win.__exports.CFG.BAG_SLOTS === 3);
+    check("开局补给分", win.__exports.CFG.SHOP_START_SCORE === 2000);
+    G.debug().backToMenu();
+    ticks(5);
+    G.debug().startStage(0);
+    check("开局进入商店", G.debug().state === "shop");
+    const p = G.debug().players[0];
+    check("第一关自带补给分", p.score === 2000);
+    p.score = 5000;
+    check("买维修扣分入包", G.debug().buyShopItem(0, "heal") === true && p.score === 4200 && p.bag[0] === "heal");
+    check("买护盾入第二格", G.debug().buyShopItem(0, "helmet") === true && p.bag.length === 2);
+    check("买疾行入第三格", G.debug().buyShopItem(0, "boot") === true && p.bag.length === 3);
+    check("满包拒绝购买", G.debug().buyShopItem(0, "star") === false && p.bag.length === 3);
+    pastShopIntro();
+    check("商店后进入战斗", G.debug().state === "play");
+    p.spawnFx = 0;
+    const scoreBefore = p.score;
+    check("F 键使用队首道具", G.debug().useBagItem(0) === true && p.bag.length === 2 && p.bag[0] === "helmet");
+    check("商店道具不加拾取分", p.score === scoreBefore);
+    check("HP 已修复", p.hp === p.maxHp);
+    key("KeyF");
+    ticks(2);
+    up("KeyF");
+    check("键盘 F 再消一格", p.bag.length === 1 && p.bag[0] === "boot");
+
+    // 双人分栏：P1/P2 各自购买
+    G.debug().backToMenu();
+    ticks(5);
+    G.debug().startGame(2);
+    check("双人开局进商店", G.debug().state === "shop");
+    const d2 = G.debug();
+    check("双人商店两名玩家", d2.players.length === 2);
+    d2.players[0].score = 2000;
+    d2.players[1].score = 2000;
+    d2.players[0].bag = [];
+    d2.players[1].bag = [];
+    check("P1 独立购买", G.debug().buyShopItem(0, "helmet") === true && d2.players[0].bag[0] === "helmet");
+    check("P2 独立购买", G.debug().buyShopItem(1, "boot") === true && d2.players[1].bag[0] === "boot");
+    check("互不挤占背包", d2.players[0].bag.length === 1 && d2.players[1].bag.length === 1);
+    check("互不扣对方分", d2.players[0].score === 1000 && d2.players[1].score === 1000);
+    const t3src = fs.readFileSync(path.join(__dirname, "js/tanks3d.js"), "utf8");
+    check("战场道具图标导出给商店", /powerupIconURL/.test(t3src) && /drawPowerupIcon/.test(t3src));
+
+    // 双手柄各自买：商店 ①→P1 / ②→P2
+    {
+      const GI = win.__exports.GamepadInput;
+      const mkPad = (idx) => ({
+        index: idx, id: "虚拟手柄 " + idx, connected: true, mapping: "standard",
+        buttons: Array.from({ length: 16 }, () => ({ pressed: false, value: 0 })),
+        axes: [0, 0, 0, 0],
+      });
+      const press = (pad, i) => { pad.buttons[i] = { pressed: true, value: 1 }; };
+      const lift = (pad, i) => { pad.buttons[i] = { pressed: false, value: 0 }; };
+      const pad1 = mkPad(0), pad2 = mkPad(1);
+      d2.players[0].score = 2000; d2.players[1].score = 2000;
+      d2.players[0].bag = []; d2.players[1].bag = [];
+      GI.injectPads([pad1, pad2]);
+      ticks(1); // 连接帧吞边沿
+      press(pad1, 0); ticks(1); lift(pad1, 0); ticks(1); // A → P1 买选中项（默认 heal）
+      check("手柄①可为 P1 购买", d2.players[0].bag.length === 1 && d2.players[0].score < 2000);
+      press(pad2, 0); ticks(1); lift(pad2, 0); ticks(1);
+      check("手柄②可为 P2 购买", d2.players[1].bag.length === 1 && d2.players[1].score < 2000);
+      GI.injectPads(null);
+      ticks(1);
+    }
+    G.debug().confirmShop();
+    advance(1600);
+  }
+
   // ---- HTML 引用完整性 ----
   section("交付检查");
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
   const htmlIds = new Set([...html.matchAll(/id="([^"]+)"/g)].map(m => m[1]));
   const missing = [...requestedIds].filter(id => !htmlIds.has(id));
   check(`HTML 包含全部脚本引用的元素 ID（缺失: ${missing.join(",") || "无"}）`, missing.length === 0);
+  check("HTML 含战前商店与左右 HUD", html.includes('id="ov-shop"') && html.includes("pilot-block") && html.includes("board-hud-tr"));
   for (const f of files) {
     check(`HTML 引用脚本: ${f}`, html.includes(f));
   }

@@ -1260,6 +1260,20 @@ const Tanks3D = (() => {
     return tex;
   }
 
+  // DOM HUD / 商店：与战场同一套画法
+  const powerupUrlCache = {};
+  function powerupIconURL(kind, size) {
+    size = size || 64;
+    const key = kind + "@" + size;
+    if (powerupUrlCache[key]) return powerupUrlCache[key];
+    const c = document.createElement("canvas");
+    c.width = c.height = size;
+    drawPowerupIcon(c.getContext("2d"), kind, size);
+    const url = c.toDataURL();
+    powerupUrlCache[key] = url;
+    return url;
+  }
+
   function makePowerupMesh(kind) {
     // Sprite 始终朝向镜头，俯视角下图标清晰可辨
     const theme = POWERUP_THEME[kind] || POWERUP_THEME.star;
@@ -1289,5 +1303,6 @@ const Tanks3D = (() => {
   return {
     COLORS, yawFromDir, MUZZLE_Z,
     makeTankMesh, makeBulletMesh, makeEagleMesh, markEagleDead, makePowerupMesh,
+    powerupIconURL, drawPowerupIcon,
   };
 })();

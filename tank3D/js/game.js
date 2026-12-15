@@ -4,7 +4,7 @@
 const Game = (() => {
   // ---- 状态 ----
   let mode = 1;                 // 1单人 2双人
-  let state = "menu";           // menu / stagesel / intro / play / paused / clear / over / ending
+  let state = "menu";           // menu / stagesel / shop / intro / play / paused / clear / over / ending
   let stage = 0;
   let map = [];
   let grass = [];
@@ -45,6 +45,9 @@ const Game = (() => {
   let flowDist = null;          // 敌军流场（到基地的 BFS 距离场）
   let flowTick = 0;
   let clearRun = null;          // 过关结算逐辆计数状态
+  let shopSel = [0, 0];         // 各玩家商店选中下标
+  let itemKeyPrev = [false, false];
+  let itemPulse = [false, false];
 
   // 难度选择（菜单 ←→ 切换，localStorage 持久化）
   const DIFF_KEYS = ["easy", "normal", "hard"];
@@ -139,15 +142,27 @@ const Game = (() => {
 
   // ---- 输入 ----
   const keys = {};
-  const KEYMAP_P1 = { up: "KeyW", down: "KeyS", left: "KeyA", right: "KeyD", fire: "Space" };
-  const KEYMAP_P2 = { up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight", fire: "Enter" };
+  const KEYMAP_P1 = { up: "KeyW", down: "KeyS", left: "KeyA", right: "KeyD", fire: "Space", item: "KeyF" };
+  const KEYMAP_P2 = { up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight", fire: "Enter", item: "Digit0" };
+  const SHOP_ORDER = [
+    "heal", "helmet", "boot", "rapid", "star", "timer",
+    "wall", "emp", "drill", "bomb", "life",
+  ];
+  const PU_SHORT = {
+    star: "火力", helmet: "护盾", bomb: "清场", timer: "冻结",
+    wall: "钢墙", life: "加命", boot: "疾行", heal: "维修",
+    emp: "电磁", drill: "破障", rapid: "连射",
+  };
 
-  // 手柄槽位映射（键盘优先 P1，手柄加入不挤占键盘玩家）：
-  // 双人模式：1 号手柄 → P2 · 2 号手柄 → P1（补位）
-  // 单人模式：1 号手柄 → P1（独立手柄玩家可单人游玩）
+  // 手柄槽位映射：
+  // 单人：① → P1
+  // 双人且双手柄：① → P1 · ② → P2
+  // 双人仅一只手柄：① → P2（P1 留给键盘，避免挤占）
   function padSlotOf(playerIdx) {
-    if (mode === 2) return playerIdx === 0 ? 1 : 0;
-    return 0;
+    if (mode !== 2) return 0;
+    const n = GamepadInput.status().count;
+    if (n >= 2) return playerIdx;
+    return playerIdx === 1 ? 0 : -1;
   }
 
   // ---- 地图构建 ----
@@ -268,7 +283,6 @@ const Game = (() => {
     firedBullet = false;
     for (let i = 1; i <= mode; i++) spawnPlayer(i);
 
-    state = "intro";
     if (introTimer) clearTimeout(introTimer);
     if (endingTimer) { clearTimeout(endingTimer); endingTimer = 0; }
     $("boss-warn").classList.add("hidden");
@@ -277,13 +291,153 @@ const Game = (() => {
     if (banner) banner.textContent = stageTitle(n);
     $("intro-name").textContent = meta.name;
     $("intro-sub").textContent = meta.sub + (meta.boss ? " · BOSS 关" : "");
+    openShop();
+    AudioSys.startBgm("battle");
+  }
+
+  function openShop() {
+    state = "shop";
+    shopSel = [0, 0];
+    if (introTimer) { clearTimeout(introTimer); introTimer = 0; }
+    hideAllExcept("ov-shop");
+    refreshShopUi();
+    syncHud();
+  }
+
+  function beginIntro() {
+    state = "intro";
     hideAllExcept("ov-intro");
+    if (introTimer) clearTimeout(introTimer);
     introTimer = setTimeout(() => {
       introTimer = 0;
       if (state === "intro") { state = "play"; hideAllExcept(null); syncHud(); }
     }, 1500);
-    AudioSys.startBgm("battle");
     syncHud();
+  }
+
+  function confirmShop() {
+    if (state !== "shop") return;
+    beginIntro();
+  }
+
+  function buyShopItem(playerIdx, kind) {
+    const p = players[playerIdx];
+    if (!p || !kind) return false;
+    const price = (CFG.SHOP_PRICES && CFG.SHOP_PRICES[kind]) || 0;
+    if (price <= 0) return false;
+    if (!p.bag) p.bag = [];
+    if (p.bag.length >= (CFG.BAG_SLOTS || 3)) return false;
+    if (p.score < price) return false;
+    p.score -= price;
+    p.bag.push(kind);
+    AudioSys.menuSelect();
+    refreshShopUi();
+    syncHud();
+    return true;
+  }
+
+  function shopIconURL(kind) {
+    if (typeof Tanks3D !== "undefined" && Tanks3D.powerupIconURL) return Tanks3D.powerupIconURL(kind, 72);
+    return "";
+  }
+
+  function shopBuyFor(playerIdx) {
+    if (state !== "shop") return;
+    const sel = shopSel[playerIdx] || 0;
+    const kind = SHOP_ORDER[sel];
+    if (!buyShopItem(playerIdx, kind)) AudioSys.steel();
+  }
+
+  function moveShopSel(playerIdx, delta, vertical) {
+    const cols = 3;
+    const max = SHOP_ORDER.length - 1;
+    let s = shopSel[playerIdx] || 0;
+    if (vertical) s = Math.max(0, Math.min(max, s + delta * cols));
+    else s = Math.max(0, Math.min(max, s + delta));
+    shopSel[playerIdx] = s;
+    highlightShopSel(playerIdx);
+  }
+
+  function highlightShopSel(playerIdx) {
+    const panel = $("shop-panel-" + playerIdx);
+    if (!panel) return;
+    const nodes = panel.querySelectorAll(".shop-item");
+    const sel = shopSel[playerIdx] || 0;
+    for (let i = 0; i < nodes.length; i++) nodes[i].classList.toggle("selected", i === sel);
+  }
+
+  function buildShopPanel(playerIdx) {
+    const p = players[playerIdx];
+    const panel = document.createElement("div");
+    panel.className = "shop-panel p" + (playerIdx + 1);
+    panel.id = "shop-panel-" + playerIdx;
+
+    const head = document.createElement("div");
+    head.className = "shop-panel-head";
+    const bagLen = (p && p.bag) ? p.bag.length : 0;
+    head.innerHTML = `<span class="who">玩家${playerIdx + 1}</span>`
+      + `<span class="sc">得分 <b>${p ? p.score : 0}</b></span>`
+      + `<span class="bg">背包 ${bagLen}/${CFG.BAG_SLOTS || 3}</span>`;
+    panel.appendChild(head);
+
+    const grid = document.createElement("div");
+    grid.className = "shop-grid";
+    const full = bagLen >= (CFG.BAG_SLOTS || 3);
+    const sel = shopSel[playerIdx] || 0;
+    for (let i = 0; i < SHOP_ORDER.length; i++) {
+      const kind = SHOP_ORDER[i];
+      const price = (CFG.SHOP_PRICES && CFG.SHOP_PRICES[kind]) || 0;
+      const can = p && !full && p.score >= price;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "shop-item" + (i === sel ? " selected" : "") + (can ? "" : " disabled");
+      btn.dataset.idx = String(i);
+      const icon = shopIconURL(kind);
+      btn.innerHTML = (icon ? `<img class="ic" src="${icon}" alt="">` : "")
+        + `<span class="nm">${PU_SHORT[kind] || kind}</span>`
+        + `<span class="pr">${price}</span>`;
+      btn.addEventListener("mouseenter", () => {
+        shopSel[playerIdx] = i;
+        highlightShopSel(playerIdx);
+      });
+      btn.addEventListener("click", () => {
+        shopSel[playerIdx] = i;
+        shopBuyFor(playerIdx);
+      });
+      grid.appendChild(btn);
+    }
+    panel.appendChild(grid);
+
+    const bagRow = document.createElement("div");
+    bagRow.className = "shop-bag-row";
+    for (let s = 0; s < (CFG.BAG_SLOTS || 3); s++) {
+      const slot = document.createElement("i");
+      slot.className = "shop-bag-slot";
+      const kind = p && p.bag && p.bag[s];
+      if (kind) {
+        slot.classList.add("filled");
+        const url = shopIconURL(kind);
+        if (url) slot.innerHTML = `<img src="${url}" alt="">`;
+        else slot.textContent = PU_SHORT[kind] || kind;
+      }
+      bagRow.appendChild(slot);
+    }
+    panel.appendChild(bagRow);
+    return panel;
+  }
+
+  function refreshShopUi() {
+    const root = $("shop-panels");
+    if (!root) return;
+    root.className = "shop-panels" + (mode === 2 ? " duo" : " solo");
+    root.innerHTML = "";
+    for (let i = 0; i < mode; i++) root.appendChild(buildShopPanel(i));
+    const hint = $("shop-hint");
+    if (hint) {
+      hint.textContent = mode === 2
+        ? "P1：WASD/手柄① · 空格或A购买　P2：方向键/手柄② · 回车或A购买　Esc/B 开战"
+        : "WASD / 手柄选择 · 空格或A购买 · Esc/B 开战";
+    }
   }
 
   function spawnPlayer(idx) {
@@ -291,7 +445,7 @@ const Game = (() => {
     if (!players[idx - 1]) {
       players[idx - 1] = new Tank(idx === 1 ? "p1" : "p2", cx, 24, 0);
       players[idx - 1].lives = diffPreset().lives;
-      players[idx - 1].score = 0;
+      players[idx - 1].score = CFG.SHOP_START_SCORE || 0;
     } else {
       const p = players[idx - 1];
       Object.assign(p, { cx, cy: 24, dir: 0, alive: true, spawnFx: 30, cooldown: 0 });
@@ -304,8 +458,10 @@ const Game = (() => {
   }
 
   function hideAllExcept(id) {
-    for (const ov of ["ov-menu", "ov-stages", "ov-intro", "ov-pause", "ov-clear", "ov-over", "ov-ending"])
-      $(ov).classList.toggle("hidden", ov !== id);
+    for (const ov of ["ov-menu", "ov-stages", "ov-shop", "ov-intro", "ov-pause", "ov-clear", "ov-over", "ov-ending"]) {
+      const el = $(ov);
+      if (el) el.classList.toggle("hidden", ov !== id);
+    }
   }
 
   // ---- 敌人生成 ----
@@ -1317,9 +1473,8 @@ const Game = (() => {
     emp: "电磁清弹!", drill: "破障开路!", rapid: "连射狂潮!",
   };
 
-  function applyPowerup(p, pu) {
-    const c = p.center();
-    switch (pu.kind) {
+  function applyPowerupEffect(p, kind) {
+    switch (kind) {
       case "star": p.level = Math.min(3, p.level + 1); break;
       case "helmet": p.shield = 600; break;
       case "bomb":
@@ -1383,18 +1538,40 @@ const Game = (() => {
         if (p.level < 1) p.level = 1;
         break;
     }
-    GamepadInput.rumble(padSlotOf(p.kind === "p1" ? 0 : 1), 120, 0.6, 0.3); // 拾取道具
-    if (pu.kind !== "life") AudioSys.powerup();
-    FX.text(c.x, c.y - 0.6, PU_NAMES[pu.kind] || "", "#ffd23f");
+    GamepadInput.rumble(padSlotOf(p.kind === "p1" ? 0 : 1), 120, 0.6, 0.3);
+    if (kind !== "life") AudioSys.powerup();
+    const c = p.center();
+    FX.text(c.x, c.y - 0.6, PU_NAMES[kind] || "", "#ffd23f");
+  }
+
+  function applyPowerup(p, pu) {
+    applyPowerupEffect(p, pu.kind);
+    const c = p.center();
     p.score += 500;
     FX.score(c.x + 0.5, c.y, 500);
     syncHud();
+  }
+
+  function useBagItem(p) {
+    if (!p || !p.alive || p.spawnFx > 0) return false;
+    if (!p.bag || !p.bag.length) return false;
+    const kind = p.bag.shift();
+    applyPowerupEffect(p, kind);
+    syncHud();
+    return true;
   }
 
   // ---- 主循环（固定时间步）----
   let last = 0, acc = 0;
   function frame(t) {
     handleGamepad(GamepadInput.poll()); // 手柄轮询：菜单事件 + 连接检测
+    // 道具键边沿每渲染帧采样一次，避免固定步多 tick 连消
+    for (let i = 0; i < 2; i++) {
+      const km = i === 0 ? KEYMAP_P1 : KEYMAP_P2;
+      const down = !!keys[km.item];
+      itemPulse[i] = (down && !itemKeyPrev[i]) || GamepadInput.itemEdge(padSlotOf(i));
+      itemKeyPrev[i] = down;
+    }
     const now = t || Date.now();
     let dt = now - last;
     if (dt > 100) dt = 100;
@@ -1508,6 +1685,7 @@ const Game = (() => {
             GamepadInput.rumble(gp, 45, 0.15, 0.45); // 开火后坐力
           }
         }
+        if (itemPulse[i]) { useBagItem(p); itemPulse[i] = false; }
         if (p.bullets.length > 0) firedBullet = true;
       }
       p.updateBullets();
@@ -1718,6 +1896,18 @@ const Game = (() => {
         }
       }
       $(`panel-p${idx}`).classList.toggle("dim", !active);
+      for (let s = 0; s < (CFG.BAG_SLOTS || 3); s++) {
+        const slot = $(`p${idx}-slot-${s}`);
+        if (!slot) continue;
+        const kind = p && active && p.bag && p.bag[s];
+        slot.classList.toggle("filled", !!kind);
+        if (kind) {
+          const url = shopIconURL(kind);
+          slot.innerHTML = url ? `<img src="${url}" alt="">` : (PU_SHORT[kind] || kind);
+        } else {
+          slot.innerHTML = "";
+        }
+      }
     }
 
     const chip = $("combo-chip");
@@ -1953,6 +2143,21 @@ const Game = (() => {
       else if (ev.back) togglePause(); // B = Esc：恢复
       return;
     }
+    if (state === "shop") {
+      if (ev.back) { confirmShop(); return; }
+      // 商店固定 ①→P1 / ②→P2（不走战斗里「单手柄留给 P2」的映射）
+      for (let pi = 0; pi < mode; pi++) {
+        const gp = mode !== 2 ? 0 : pi;
+        const st = GamepadInput.slotState(gp);
+        if (!st) continue;
+        if (st.impulse === 3) { moveShopSel(pi, -1, false); AudioSys.menuMove(); }
+        if (st.impulse === 1) { moveShopSel(pi, 1, false); AudioSys.menuMove(); }
+        if (st.impulse === 0) { moveShopSel(pi, -1, true); AudioSys.menuMove(); }
+        if (st.impulse === 2) { moveShopSel(pi, 1, true); AudioSys.menuMove(); }
+        if (st.edges.A || st.edges.X) shopBuyFor(pi);
+      }
+      return;
+    }
     if (state === "clear" && ev.confirm) { onClearConfirm(); return; }
     if (state === "over" && ev.confirm) { startStage(stage, "retry"); return; }
   }
@@ -1978,8 +2183,8 @@ const Game = (() => {
 
   function onGamepadChange(info) {
     const n = info.count;
-    if (n > gpSeen) gamepadToast(n >= 2 ? "🎮 双手柄就绪 · ①→P2 / ②→P1"
-      : mode === 2 ? "🎮 手柄已连接 · ①→P2" : "🎮 手柄已连接 · ①→P1");
+    if (n > gpSeen) gamepadToast(n >= 2 ? "🎮 双手柄就绪 · ①→P1 / ②→P2"
+      : mode === 2 ? "🎮 手柄已连接 · ①→P2（键盘 P1）" : "🎮 手柄已连接 · ①→P1");
     else if (n < gpSeen) gamepadToast("🎮 手柄已断开");
     gpSeen = n;
     refreshGamepadUi(n);
@@ -1990,9 +2195,8 @@ const Game = (() => {
     const row = $("gp-ctl"), text = $("gp-ctl-text");
     if (!row || !text) return;
     row.classList.toggle("hidden", n === 0);
-    // 映射随模式变化：双人 ①→P2 / ②→P1，单人 ①→P1（syncHud 周期刷新保持最新）
-    const t = n >= 2 ? "已连接 · ①→P2 / ②→P1"
-      : mode === 2 ? "已连接 · ①→P2" : "已连接 · ①→P1";
+    const t = n >= 2 ? "已连接 · ①→P1 / ②→P2"
+      : mode === 2 ? "已连接 · ①→P2（键盘打 P1）" : "已连接 · ①→P1";
     if (t !== gpTextCache) { gpTextCache = t; text.textContent = t; }
   }
 
@@ -2017,6 +2221,26 @@ const Game = (() => {
       }
 
       if (e.code === "KeyM") { toggleMute(); return; }
+      if (state === "shop") {
+        // P1：WASD 选、空格买
+        if (e.code === "KeyA") { moveShopSel(0, -1, false); AudioSys.menuMove(); }
+        if (e.code === "KeyD") { moveShopSel(0, 1, false); AudioSys.menuMove(); }
+        if (e.code === "KeyW") { moveShopSel(0, -1, true); AudioSys.menuMove(); }
+        if (e.code === "KeyS") { moveShopSel(0, 1, true); AudioSys.menuMove(); }
+        if (e.code === "Space") { e.preventDefault(); shopBuyFor(0); return; }
+        // P2：方向键选、回车买（双人）
+        if (mode === 2) {
+          if (e.code === "ArrowLeft") { moveShopSel(1, -1, false); AudioSys.menuMove(); }
+          if (e.code === "ArrowRight") { moveShopSel(1, 1, false); AudioSys.menuMove(); }
+          if (e.code === "ArrowUp") { moveShopSel(1, -1, true); AudioSys.menuMove(); }
+          if (e.code === "ArrowDown") { moveShopSel(1, 1, true); AudioSys.menuMove(); }
+          if (e.code === "Enter") { shopBuyFor(1); return; }
+        } else if (e.code === "Enter") {
+          shopBuyFor(0); return;
+        }
+        if (e.code === "Escape") { confirmShop(); return; }
+        return;
+      }
       if (e.code === "KeyP" || e.code === "Escape") {
         if (state === "stagesel" && e.code === "Escape") { backToMenu(); return; }
         togglePause();
@@ -2065,6 +2289,8 @@ const Game = (() => {
       b.addEventListener("click", () => menuActivate(+(b.dataset.mode)));
     });
     $("btn-next").addEventListener("click", () => { if (state === "clear") onClearConfirm(); });
+    const btnShopGo = $("btn-shop-go");
+    if (btnShopGo) btnShopGo.addEventListener("click", () => { if (state === "shop") confirmShop(); });
     const endingOv = $("ov-ending");
     if (endingOv) endingOv.addEventListener("click", () => { if (state === "ending") advanceEnding(); });
     const clearCard = $("clear-card");
@@ -2149,6 +2375,9 @@ const Game = (() => {
       get gamepads() { return GamepadInput.status(); },
       startStage: (n) => startStage(n, "retry"),
       startGame: (m) => startGame(m),
+      confirmShop,
+      buyShopItem,
+      useBagItem: (idx) => useBagItem(players[idx]),
       backToMenu,
     }),
   };

@@ -103,8 +103,9 @@ main { display: flex; flex-direction: column; align-items: center; padding-botto
 
 .game-layout {
   display: flex;
-  gap: 14px;
-  align-items: flex-start;
+  gap: 12px;
+  align-items: flex-end; /* 左右 HUD 与地图底边对齐 */
+  justify-content: center;
   padding: 8px 12px;
 }
 
@@ -112,8 +113,9 @@ main { display: flex; flex-direction: column; align-items: center; padding-botto
 .board-wrap {
   position: relative;
   line-height: 0;
-  width: min(760px, calc(100vw - 240px));
-  height: min(760px, calc(100vw - 240px), 80vh);
+  width: min(720px, calc(100vw - 360px));
+  height: min(720px, calc(100vw - 360px), 82vh);
+  flex-shrink: 0;
   border: 1px solid rgba(196, 165, 116, 0.35);
   border-radius: 12px;
   background:
@@ -213,8 +215,185 @@ canvas.webgl-board {
     width: min(96vw, 640px);
     height: min(96vw, 640px, 70vh);
   }
-  .sidebar { width: min(96vw, 640px); }
+  .pilot-block, .sys-bar { width: min(96vw, 640px); }
+  .board-hud-tr { width: min(42%, 160px); }
 }
+
+/* ===== 地图左右对称玩家 HUD ===== */
+.pilot-block {
+  width: 158px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pilot-block .panel-pilot {
+  margin: 0;
+}
+.board-hud-tr {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 5;
+  width: 150px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+.board-hud-tr .panel {
+  pointer-events: auto;
+  background: rgba(12, 10, 8, 0.78);
+  backdrop-filter: blur(4px);
+}
+.bag-slots {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.bag-slot {
+  height: 26px;
+  border-radius: 6px;
+  border: 1px dashed rgba(196, 165, 116, 0.28);
+  background: rgba(12, 10, 8, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.62rem;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: var(--dim);
+}
+.bag-slot.filled {
+  border-style: solid;
+  border-color: rgba(255, 210, 63, 0.4);
+  color: var(--gold);
+  background: linear-gradient(180deg, rgba(255, 210, 63, 0.12), rgba(20, 14, 8, 0.7));
+}
+.pilot-block.p2 .bag-slot.filled {
+  border-color: rgba(104, 208, 232, 0.45);
+  color: #8fe8ff;
+  background: linear-gradient(180deg, rgba(74, 216, 255, 0.12), rgba(12, 18, 22, 0.7));
+}
+.sys-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px 18px;
+  width: min(1040px, calc(100vw - 24px));
+  margin: 0 auto 8px;
+  padding: 0 12px;
+}
+.sys-bar .panel-sys {
+  flex: 1;
+  min-width: 220px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+}
+.sys-bar .ctl { min-width: 140px; }
+.sys-bar .actions { margin: 0; }
+
+/* ===== 战前商店 ===== */
+.shop-card {
+  width: min(860px, 96vw);
+  max-height: min(88vh, 780px);
+  overflow: auto;
+}
+.shop-panels {
+  display: flex;
+  gap: 14px;
+  margin: 6px 0 10px;
+}
+.shop-panels.solo .shop-panel { flex: 1; }
+.shop-panels.duo .shop-panel { flex: 1; min-width: 0; }
+.shop-panel {
+  border: 1px solid rgba(196, 165, 116, 0.22);
+  border-radius: 10px;
+  padding: 10px;
+  background: rgba(12, 10, 8, 0.55);
+}
+.shop-panel.p1 { border-color: rgba(255, 210, 63, 0.35); }
+.shop-panel.p2 { border-color: rgba(104, 208, 232, 0.35); }
+.shop-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+  font-size: 0.74rem;
+  color: var(--dim);
+}
+.shop-panel-head .who { font-weight: 800; letter-spacing: 1px; }
+.shop-panel.p1 .who { color: var(--p1); }
+.shop-panel.p2 .who { color: var(--p2); }
+.shop-panel-head b { color: var(--gold); font-variant-numeric: tabular-nums; }
+.shop-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.shop-item {
+  appearance: none;
+  cursor: pointer;
+  text-align: center;
+  padding: 8px 6px 6px;
+  border-radius: 8px;
+  border: 1px solid rgba(196, 165, 116, 0.22);
+  background: rgba(18, 14, 10, 0.85);
+  color: var(--text);
+  font: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.shop-item:hover { border-color: rgba(255, 210, 63, 0.45); }
+.shop-item.selected {
+  border-color: rgba(255, 210, 63, 0.7);
+  box-shadow: 0 0 0 1px rgba(255, 210, 63, 0.25), inset 0 0 18px rgba(255, 210, 63, 0.08);
+}
+.shop-panel.p2 .shop-item.selected {
+  border-color: rgba(104, 208, 232, 0.75);
+  box-shadow: 0 0 0 1px rgba(104, 208, 232, 0.25), inset 0 0 18px rgba(74, 216, 255, 0.08);
+}
+.shop-item.disabled { opacity: 0.4; cursor: not-allowed; }
+.shop-item .ic {
+  width: 40px;
+  height: 40px;
+  image-rendering: auto;
+  display: block;
+}
+.shop-item .nm { font-weight: 700; font-size: 0.72rem; }
+.shop-item .pr { font-size: 0.68rem; color: var(--gold); font-variant-numeric: tabular-nums; }
+.shop-bag-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+.shop-bag-slot {
+  flex: 1;
+  height: 34px;
+  border-radius: 6px;
+  border: 1px dashed rgba(196, 165, 116, 0.28);
+  background: rgba(8, 8, 10, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-style: normal;
+}
+.shop-bag-slot.filled { border-style: solid; border-color: rgba(255, 210, 63, 0.4); }
+.shop-bag-slot img { width: 26px; height: 26px; display: block; }
+.bag-slot img { width: 22px; height: 22px; display: block; }
+.shop-hint {
+  font-size: 0.68rem;
+  color: var(--dim);
+  margin: 4px 0 12px;
+  letter-spacing: 0.5px;
+}
+#btn-shop-go { width: 100%; }
 
 .bar.mini-hp {
   height: 6px;
@@ -615,7 +794,9 @@ canvas.webgl-board {
 .rank-row.fresh b { color: var(--gold); }
 
 /* ===== 侧栏：装甲仪表盘 ===== */
-.sidebar { width: 190px; display: flex; flex-direction: column; gap: 9px; }
+.sidebar { width: 170px; display: flex; flex-direction: column; gap: 9px; }
+.board-hud-tr .panel-radar,
+.board-hud-tr .boss-panel { margin: 0; }
 
 .panel {
   background:
@@ -919,8 +1100,12 @@ canvas.webgl-board {
 /* ===== 响应式 ===== */
 @media (max-width: 860px) {
   .game-layout { flex-direction: column; align-items: center; }
-  .sidebar { width: 100%; max-width: 624px; }
+  .pilot-block, .sys-bar { width: 100%; max-width: 624px; }
+  .bag-slots { flex-direction: row; }
+  .bag-slot { flex: 1; }
   .stage-grid { grid-template-columns: repeat(4, 1fr); }
+  .shop-panels { flex-direction: column; }
+  .shop-grid { grid-template-columns: repeat(3, 1fr); }
 }
 
 @media (max-width: 480px) {

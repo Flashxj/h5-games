@@ -25,8 +25,39 @@
 
 <main>
   <div class="game-layout">
+    <div class="pilot-block p1" id="pilot-p1">
+      <div class="panel panel-pilot p1" id="panel-p1">
+        <div class="panel-head"><i class="tank-chip p1"></i>玩家一</div>
+        <div class="row"><span>得分</span><b id="p1-score">0</b></div>
+        <div class="row"><span>生命</span><b id="p1-lives">5</b></div>
+        <div class="row"><span>装甲</span><b id="p1-hp">3/3</b></div>
+        <div class="bar mini-hp"><div class="bar-fill hp p1" id="p1-hp-bar"></div></div>
+        <div class="row"><span>火力</span><b id="p1-weapon">标准</b></div>
+        <div class="pips" id="p1-pips"><i></i><i></i><i></i><i></i></div>
+      </div>
+      <div class="bag-slots" id="p1-bag" aria-label="P1 道具栏">
+        <i class="bag-slot" id="p1-slot-0"></i>
+        <i class="bag-slot" id="p1-slot-1"></i>
+        <i class="bag-slot" id="p1-slot-2"></i>
+      </div>
+    </div>
+
     <div class="board-wrap" id="board-wrap">
       <canvas id="board" class="webgl-board"></canvas>
+
+      <div class="board-hud-tr" id="board-hud-tr">
+        <div class="panel panel-radar">
+          <div class="panel-title">敌情 <span id="enemy-count">20</span></div>
+          <div class="bar"><div class="bar-fill" id="enemy-bar"></div></div>
+          <div id="enemy-icons" class="enemy-icons"></div>
+        </div>
+        <div class="panel boss-panel hidden" id="boss-panel">
+          <div class="panel-title danger"><i>⚠</i> <span id="boss-name">BOSS</span></div>
+          <div class="bar boss-bar"><div class="bar-fill hp" id="boss-hp"></div></div>
+          <div class="boss-hp-text" id="boss-hp-text"></div>
+        </div>
+        <div class="combo-chip" id="combo-chip">COMBO x2</div>
+      </div>
 
       <div id="boss-warn" class="boss-warn hidden"><span id="boss-warn-text">⚠ 重型坦克逼近 ⚠</span></div>
       <div id="gp-toast" class="gp-toast"></div>
@@ -53,8 +84,8 @@
             <div class="menu-best">最远抵达 <b id="menu-best">第 1 关</b></div>
           </div>
           <div class="menu-help">
-            <div><b>P1</b> WASD · 空格　　<b>P2</b> 方向键 · 回车</div>
-            <div>手柄摇杆移动 · A 开火 · Start 暂停</div>
+            <div><b>P1</b> WASD · 空格 · F道具　　<b>P2</b> 方向键 · 回车 · 0道具</div>
+            <div>手柄①P1 / ②P2 · A 开火 · LB 道具 · Start 暂停</div>
           </div>
         </div>
       </div>
@@ -67,6 +98,15 @@
           <div class="stage-hint">↑ ↓ ← → 选择 · 回车 / A 确认 · Esc / B 返回</div>
         </div>
       </div>
+
+        <div id="ov-shop" class="overlay hidden">
+          <div class="overlay-card shop-card">
+            <h2>战前补给</h2>
+            <div class="shop-panels" id="shop-panels"></div>
+            <div class="shop-hint" id="shop-hint">P1 WASD·空格购买 · Esc 开战</div>
+            <button id="btn-shop-go" class="btn primary big">开战 →</button>
+          </div>
+        </div>
 
       <div id="ov-intro" class="overlay thin hidden">
         <div class="stage-banner">
@@ -121,29 +161,7 @@
       </div>
     </div>
 
-    <aside class="sidebar">
-      <div class="panel panel-radar">
-        <div class="panel-title">敌情 <span id="enemy-count">20</span></div>
-        <div class="bar"><div class="bar-fill" id="enemy-bar"></div></div>
-        <div id="enemy-icons" class="enemy-icons"></div>
-      </div>
-
-      <div class="panel boss-panel hidden" id="boss-panel">
-        <div class="panel-title danger"><i>⚠</i> <span id="boss-name">BOSS</span></div>
-        <div class="bar boss-bar"><div class="bar-fill hp" id="boss-hp"></div></div>
-        <div class="boss-hp-text" id="boss-hp-text"></div>
-      </div>
-
-      <div class="panel panel-pilot p1" id="panel-p1">
-        <div class="panel-head"><i class="tank-chip p1"></i>玩家一</div>
-        <div class="row"><span>得分</span><b id="p1-score">0</b></div>
-        <div class="row"><span>生命</span><b id="p1-lives">5</b></div>
-        <div class="row"><span>装甲</span><b id="p1-hp">3/3</b></div>
-        <div class="bar mini-hp"><div class="bar-fill hp p1" id="p1-hp-bar"></div></div>
-        <div class="row"><span>火力</span><b id="p1-weapon">标准</b></div>
-        <div class="pips" id="p1-pips"><i></i><i></i><i></i><i></i></div>
-      </div>
-
+    <div class="pilot-block p2" id="pilot-p2">
       <div class="panel panel-pilot p2" id="panel-p2">
         <div class="panel-head"><i class="tank-chip p2"></i>玩家二</div>
         <div class="row"><span>得分</span><b id="p2-score">-</b></div>
@@ -153,23 +171,28 @@
         <div class="row"><span>火力</span><b id="p2-weapon">-</b></div>
         <div class="pips" id="p2-pips"><i></i><i></i><i></i><i></i></div>
       </div>
-
-      <div class="combo-chip" id="combo-chip">COMBO x2</div>
-
-      <div class="panel panel-sys">
-        <div class="ctl"><span>P1</span><em>WASD + 空格</em></div>
-        <div class="ctl"><span>P2</span><em>方向键 + 回车</em></div>
-        <div class="ctl"><span>系统</span><em>P 暂停 · M 静音</em></div>
-        <div class="ctl hidden" id="gp-ctl"><span>手柄</span><em id="gp-ctl-text">已连接</em></div>
-        <div class="ctl vol-ctl"><span>音量</span><input type="range" id="vol-slider" min="0" max="100" step="1" value="80"></div>
+      <div class="bag-slots" id="p2-bag" aria-label="P2 道具栏">
+        <i class="bag-slot" id="p2-slot-0"></i>
+        <i class="bag-slot" id="p2-slot-1"></i>
+        <i class="bag-slot" id="p2-slot-2"></i>
       </div>
+    </div>
+  </div>
 
-      <div class="actions">
-        <button id="btn-pause" class="btn">暂停</button>
-        <button id="btn-home" class="btn">菜单</button>
-        <button id="btn-mute" class="btn" title="音效开关">音效</button>
-      </div>
-    </aside>
+  <div class="sys-bar">
+    <div class="panel panel-sys">
+      <div class="ctl"><span>P1</span><em>WASD · 空格 · F</em></div>
+      <div class="ctl"><span>P2</span><em>方向键 · 回车 · 0</em></div>
+      <div class="ctl"><span>道具</span><em>F / 0 · 手柄 LB</em></div>
+      <div class="ctl"><span>系统</span><em>P 暂停 · M 静音</em></div>
+      <div class="ctl hidden" id="gp-ctl"><span>手柄</span><em id="gp-ctl-text">已连接</em></div>
+      <div class="ctl vol-ctl"><span>音量</span><input type="range" id="vol-slider" min="0" max="100" step="1" value="80"></div>
+    </div>
+    <div class="actions">
+      <button id="btn-pause" class="btn">暂停</button>
+      <button id="btn-home" class="btn">菜单</button>
+      <button id="btn-mute" class="btn" title="音效开关">音效</button>
+    </div>
   </div>
 
   <footer class="footer">

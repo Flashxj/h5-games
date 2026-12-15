@@ -25,6 +25,22 @@ const CFG = {
   BOSS_SCORE: 2000,
   LIVES: 5,
   PLAYER_MAX_HP: 3,    // 玩家多格 HP（困难难度见 DIFFICULTY）
+  BAG_SLOTS: 3,        // 战前购买背包格数
+  SHOP_START_SCORE: 2000, // 新开局补给（第一关尚无击杀分也可买）
+  // 关前商店价格（用累计得分购买，效果同掉落道具）
+  SHOP_PRICES: {
+    heal: 800,
+    helmet: 1000,
+    boot: 1000,
+    rapid: 1200,
+    star: 1500,
+    timer: 1500,
+    wall: 1500,
+    emp: 1800,
+    drill: 1800,
+    bomb: 2500,
+    life: 3000,
+  },
 };
 
 // 地形: 0空 1砖 2钢 3水 4草 5冰

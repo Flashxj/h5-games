@@ -44,7 +44,12 @@ const GamepadInput = (() => {
     if (!n) return [];
     try {
       const all = n.getGamepads();
-      return all ? Array.from(all).filter(Boolean) : [];
+      if (!all) return [];
+      // 按硬件 index 排序，避免稀疏数组/热插拔导致 ①② 对调
+      const list = [];
+      for (let i = 0; i < all.length; i++) if (all[i]) list.push(all[i]);
+      list.sort((a, b) => (a.index || 0) - (b.index || 0));
+      return list;
     } catch (e) { return []; }
   }
 
@@ -165,9 +170,24 @@ const GamepadInput = (() => {
     const s = slots[i];
     return !!(s && s.connected && s.fire);
   }
+  function itemEdge(i) {
+    const s = slots[i];
+    return !!(s && s.connected && s.edges && s.edges.LB);
+  }
   function connected(i) {
     const s = slots[i];
     return !!(s && s.connected);
+  }
+  // 单槽快照（商店分栏等需要按手柄独立读边沿）
+  function slotState(i) {
+    const s = slots[i];
+    if (!s || !s.connected) return null;
+    return {
+      impulse: s.impulse,
+      edges: Object.assign({}, s.edges),
+      dir: s.dir,
+      fire: s.fire,
+    };
   }
 
   // ---- 震动（支持 dual-rumble 的设备）----
@@ -209,5 +229,5 @@ const GamepadInput = (() => {
     lastSig = null; // 强制下次 poll 触发连接变化
   }
 
-  return { init, poll, direction, firing, connected, rumble, status, injectPads };
+  return { init, poll, direction, firing, itemEdge, connected, slotState, rumble, status, injectPads };
 })();
