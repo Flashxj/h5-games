@@ -25,8 +25,11 @@ const CFG = {
   BOSS_SCORE: 2000,
   LIVES: 5,
   PLAYER_MAX_HP: 3,    // 玩家多格 HP（困难难度见 DIFFICULTY）
-  BAG_SLOTS: 3,        // 战前购买背包格数
+  TANK_LEVEL_SCALES: [0.72, 0.82, 0.92, 1.0], // 火力等级坦克样式缩放（L0 最小，L3 = 满级现状；子弹命中盒/炮口同步）
+  BAG_SLOTS: 2,        // 战前购买背包格数（每关最多携带 2 个道具）
   SHOP_START_SCORE: 2000, // 新开局补给（第一关尚无击杀分也可买）
+  INTRO_HOLD_MS: 1500, // 开场横幅停留时长
+  OVERLAY_FADE_MS: 350, // 遮罩淡出时长（开场横幅结束 / 继续游戏；须与 style.css .overlay 的 transition 一致）
   // 关前商店价格（用累计得分购买，效果同掉落道具）
   SHOP_PRICES: {
     heal: 800,
@@ -38,6 +41,7 @@ const CFG = {
     wall: 1500,
     emp: 1800,
     drill: 1800,
+    ship: 1500,
     bomb: 2500,
     life: 3000,
   },
@@ -1162,7 +1166,7 @@ function stageDiff(stageIdx) {
   };
 }
 
-// 闪红坦克掉落权重：火力 / 护盾 / 清场 / 钢墙更高，加命 / 破障更低
+// 闪红坦克掉落权重：火力 / 护盾 / 清场 / 钢墙更高，加命 / 破障 / 轮船更低
 const POWERUP_WEIGHTS = {
   star: 14,
   helmet: 14,
@@ -1175,6 +1179,7 @@ const POWERUP_WEIGHTS = {
   emp: 6,
   life: 5,
   drill: 5,
+  ship: 6,
 };
 
 // 每关敌人队列（含道具携带者）

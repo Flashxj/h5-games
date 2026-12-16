@@ -581,6 +581,7 @@ const Tanks3D = (() => {
       );
       halo.rotation.x = Math.PI / 2;
       halo.position.y = turretY + v.turretH * 0.52;
+      halo.userData.paint = "levelHalo"; // 火力等级识别环：随 star 等级变色
       group.add(halo);
 
       // 顶部大号信标灯
@@ -688,6 +689,7 @@ const Tanks3D = (() => {
     }
 
     group.scale.setScalar(scale);
+    group.userData.baseScale = scale; // 原始比例（火力等级缩放在此基础上乘系数）
     group.userData.muzzleZ = v.muzzleZ * scale;
     group.userData.muzzleY = turretY * scale;
     group.userData.variant = v.style;
@@ -732,6 +734,9 @@ const Tanks3D = (() => {
       if (o.userData.paint === "body" && o.material && o.material.color) {
         bodyMats.push({ mat: o.material, color: o.material.color.getHex() });
       }
+      if (o.userData.paint === "levelHalo" && o.material) {
+        group.userData.levelHalo = o.material;
+      }
     });
     group.userData.flashMats = flashMats;
     group.userData.bodyMats = bodyMats;
@@ -739,6 +744,8 @@ const Tanks3D = (() => {
     group.userData.chargeWarn = group.getObjectByName("chargeWarn");
     group.userData._flashing = false;
     group.userData._carrierPhase = -1;
+    group.userData._lv = -1;
+    group.userData._lvHalo = -1;
     return group;
   }
 
@@ -774,282 +781,319 @@ const Tanks3D = (() => {
     return g;
   }
 
-  /** Canvas 贴图：经典坦克大战风格老鹰徽章 */
-  function makeEagleCanvas(size, dead) {
+  // ====================== 基地老鹰：展翅金鹰纪念碑 ======================
+  // 全 3D 程序化建模：石座 → 金箍 → 铆钉顶板 → 铜球 → 展翅金鹰。
+  // 固定俯视机位下主要看到翅膀顶面与头颈，所以翅膀用多层羽片叠出扇形轮廓，
+  // 头、颈、尾留白（白头海雕式配色），在暖色战场上一眼可辨。
+  // 零件按材质合批（mergeParts），整座纪念碑约 10 个 Mesh。
+
+  const EAGLE_GEO = {};
+  const eagleTexCache = { stone: null, plate: null };
+
+  /** 共享单位几何体（羽片 = 拉长的椭球；台阶 = 略收分的圆柱） */
+  function eagleGeometry() {
+    if (!EAGLE_GEO.sphere) {
+      EAGLE_GEO.sphere = new THREE.SphereGeometry(1, 20, 14);
+      EAGLE_GEO.feather = new THREE.SphereGeometry(1, 10, 7);
+      EAGLE_GEO.cone = new THREE.ConeGeometry(1, 1, 12);
+      EAGLE_GEO.cyl = new THREE.CylinderGeometry(1, 1, 1, 24);
+      EAGLE_GEO.tier = new THREE.CylinderGeometry(0.93, 1, 1, 24);
+      EAGLE_GEO.disc = new THREE.CircleGeometry(1, 32);
+      EAGLE_GEO.ring = new THREE.TorusGeometry(1, 0.045, 8, 40);
+    }
+    return EAGLE_GEO;
+  }
+
+  /** 底座石面：横向錾刻纹 + 细碎斑点，贴在圆柱侧面成环线 */
+  function eagleStoneTexture() {
+    if (eagleTexCache.stone) return eagleTexCache.stone;
+    const S = 128;
     const c = document.createElement("canvas");
-    c.width = c.height = size;
+    c.width = c.height = S;
     const ctx = c.getContext("2d");
-    const S = size / 64; // 以 64 格为设计坐标
-    const px = (x, y, w, h, color) => {
-      ctx.fillStyle = color;
-      ctx.fillRect(x * S, y * S, w * S, h * S);
-    };
-
-    // 透明底
-    ctx.clearRect(0, 0, size, size);
-
-    // 颜色：存活金白 / 阵亡烟灰
-    const C = dead
-      ? {
-          outline: "#1a1a1a",
-          gold: "#6a6a6a",
-          goldHi: "#8e8e8e",
-          goldLo: "#4a4a4a",
-          white: "#b0b0b0",
-          beak: "#7a7a7a",
-          eye: "#111111",
-          shield: "#4e5258",
-          shieldHi: "#6a7078",
-          shieldLo: "#2e3238",
-          plaque: "#5a3030",
-          glow: "rgba(80,80,80,0.25)",
-        }
-      : {
-          outline: "#1c1408",
-          gold: "#d8a92e",
-          goldHi: "#ffe08a",
-          goldLo: "#a06e14",
-          white: "#f4f1e8",
-          beak: "#e07a2a",
-          eye: "#171310",
-          shield: "#8a8f98",
-          shieldHi: "#c0c6d0",
-          shieldLo: "#5b6068",
-          plaque: "#c23a2e",
-          glow: "rgba(255,200,80,0.35)",
-        };
-
-    // 外柔光
-    const g0 = ctx.createRadialGradient(size * 0.5, size * 0.52, size * 0.1, size * 0.5, size * 0.52, size * 0.48);
-    g0.addColorStop(0, C.glow);
-    g0.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = g0;
-    ctx.fillRect(0, 0, size, size);
-
-    // 盾牌轮廓（经典竖盾）
-    ctx.beginPath();
-    ctx.moveTo(12 * S, 6 * S);
-    ctx.lineTo(52 * S, 6 * S);
-    ctx.quadraticCurveTo(56 * S, 6 * S, 56 * S, 12 * S);
-    ctx.lineTo(56 * S, 38 * S);
-    ctx.quadraticCurveTo(56 * S, 50 * S, 32 * S, 58 * S);
-    ctx.quadraticCurveTo(8 * S, 50 * S, 8 * S, 38 * S);
-    ctx.lineTo(8 * S, 12 * S);
-    ctx.quadraticCurveTo(8 * S, 6 * S, 12 * S, 6 * S);
-    ctx.closePath();
-    const sg = ctx.createLinearGradient(0, 6 * S, 0, 58 * S);
-    sg.addColorStop(0, C.shieldHi);
-    sg.addColorStop(0.45, C.shield);
-    sg.addColorStop(1, C.shieldLo);
-    ctx.fillStyle = sg;
-    ctx.fill();
-    ctx.lineWidth = 2.2 * S;
-    ctx.strokeStyle = C.outline;
-    ctx.stroke();
-
-    // 内框
-    ctx.beginPath();
-    ctx.moveTo(16 * S, 10 * S);
-    ctx.lineTo(48 * S, 10 * S);
-    ctx.quadraticCurveTo(50 * S, 10 * S, 50 * S, 14 * S);
-    ctx.lineTo(50 * S, 36 * S);
-    ctx.quadraticCurveTo(50 * S, 46 * S, 32 * S, 52 * S);
-    ctx.quadraticCurveTo(14 * S, 46 * S, 14 * S, 36 * S);
-    ctx.lineTo(14 * S, 14 * S);
-    ctx.quadraticCurveTo(14 * S, 10 * S, 16 * S, 10 * S);
-    ctx.closePath();
-    ctx.strokeStyle = C.outline;
-    ctx.lineWidth = 1.2 * S;
-    ctx.stroke();
-
-    // —— 像素鹰（展翅，对齐 FC 基地鹰轮廓）——
-    // 左翅
-    px(8, 22, 4, 3, C.goldLo);
-    px(10, 20, 5, 3, C.gold);
-    px(13, 18, 5, 4, C.goldHi);
-    px(16, 17, 4, 4, C.gold);
-    // 右翅
-    px(52, 22, 4, 3, C.goldLo);
-    px(49, 20, 5, 3, C.gold);
-    px(46, 18, 5, 4, C.goldHi);
-    px(44, 17, 4, 4, C.gold);
-    // 翅尖羽
-    px(6, 24, 3, 2, C.goldLo);
-    px(55, 24, 3, 2, C.goldLo);
-    px(11, 23, 3, 2, C.outline);
-    px(50, 23, 3, 2, C.outline);
-
-    // 身躯
-    px(24, 20, 16, 14, C.gold);
-    px(26, 22, 12, 10, C.goldHi);
-    px(28, 24, 8, 8, C.goldLo);
-    // 胸羽分缝
-    px(31, 26, 2, 8, C.outline);
-    px(27, 28, 10, 1, C.outline);
-
-    // 尾羽
-    px(28, 34, 3, 6, C.goldLo);
-    px(33, 35, 3, 7, C.gold);
-    px(37, 34, 3, 6, C.goldLo);
-    px(30, 40, 8, 2, C.outline);
-
-    // 白头
-    px(27, 12, 10, 9, C.white);
-    px(28, 11, 8, 2, C.white);
-    px(29, 10, 6, 2, C.white);
-    // 眼
-    px(30, 14, 2, 2, C.eye);
-    px(36, 14, 2, 2, C.eye);
-    px(30, 14, 1, 1, C.white);
-    px(36, 14, 1, 1, C.white);
-    // 喙
-    px(32, 16, 4, 3, C.beak);
-    px(33, 18, 2, 2, C.beak);
-    px(34, 19, 1, 2, C.outline);
-
-    // 头顶冠羽
-    px(30, 8, 2, 3, C.goldHi);
-    px(32, 7, 2, 3, C.gold);
-    px(34, 8, 2, 3, C.goldHi);
-
-    // 爪栖木
-    px(24, 42, 16, 3, "#5b4425");
-    px(25, 42, 14, 1, "#7a5a30");
-    px(28, 41, 3, 2, C.goldLo);
-    px(35, 41, 3, 2, C.goldLo);
-
-    // 底部红饰带
-    px(22, 46, 20, 4, C.plaque);
-    px(24, 47, 16, 2, dead ? "#7a5050" : "#e85848");
-    px(30, 46, 4, 4, C.outline);
-
-    // 外描边加强可读性
-    ctx.strokeStyle = C.outline;
-    ctx.lineWidth = 1.4 * S;
-    ctx.strokeRect(23.5 * S, 19.5 * S, 17 * S, 15 * S);
-
+    ctx.fillStyle = "#6c7078";
+    ctx.fillRect(0, 0, S, S);
+    let seed = 11;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    for (let b = 0; b < 8; b++) { // 横向石纹带
+      const v = 96 + Math.floor(rnd() * 30);
+      ctx.fillStyle = `rgba(${v},${v + 4},${v + 12},0.35)`;
+      ctx.fillRect(0, (b * S) / 8, S, S / 16);
+    }
+    for (let i = 0; i < 160; i++) { // 斑点
+      const v = 60 + Math.floor(rnd() * 90);
+      ctx.fillStyle = `rgba(${v},${v + 4},${v + 10},${0.2 + rnd() * 0.3})`;
+      ctx.beginPath();
+      ctx.arc(rnd() * S, rnd() * S, 0.6 + rnd() * 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = "rgba(20,22,28,0.55)"; // 上下沿錾缝
+    ctx.fillRect(0, 1, S, 2);
+    ctx.fillRect(0, S - 3, S, 2);
     const tex = new THREE.CanvasTexture(c);
-    tex.magFilter = THREE.NearestFilter;
-    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(6, 1);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
+    eagleTexCache.stone = tex;
     return tex;
   }
 
-  let eagleTexAlive = null;
-  let eagleTexDead = null;
-  let eaglePedestalTex = null;
-
-  function ensureEagleTextures() {
-    if (!eagleTexAlive) eagleTexAlive = makeEagleCanvas(256, false);
-    if (!eagleTexDead) eagleTexDead = makeEagleCanvas(256, true);
-    if (!eaglePedestalTex) {
-      const c = document.createElement("canvas");
-      c.width = c.height = 128;
-      const ctx = c.getContext("2d");
-      const g = ctx.createLinearGradient(0, 0, 128, 128);
-      g.addColorStop(0, "#a8aeb8");
-      g.addColorStop(0.5, "#6e747e");
-      g.addColorStop(1, "#3e444c");
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, 128, 128);
-      // 铆钉环
-      ctx.strokeStyle = "#2a2e34";
-      ctx.lineWidth = 4;
+  /** 顶板：铆钉钢盘 */
+  function eaglePlateTexture() {
+    if (eagleTexCache.plate) return eagleTexCache.plate;
+    const S = 128;
+    const c = document.createElement("canvas");
+    c.width = c.height = S;
+    const ctx = c.getContext("2d");
+    const g = ctx.createLinearGradient(0, 0, S, S);
+    g.addColorStop(0, "#a8aeb8");
+    g.addColorStop(0.5, "#6e747e");
+    g.addColorStop(1, "#3e444c");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, S, S);
+    ctx.strokeStyle = "#2a2e34";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(S / 2, S / 2, S * 0.4, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = "#c8ced6";
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const x = S / 2 + Math.cos(a) * S * 0.36;
+      const y = S / 2 + Math.sin(a) * S * 0.36;
       ctx.beginPath();
-      ctx.arc(64, 64, 52, 0, Math.PI * 2);
+      ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#1c2026";
+      ctx.lineWidth = 1;
       ctx.stroke();
-      ctx.fillStyle = "#c8ced6";
-      for (let i = 0; i < 8; i++) {
-        const a = (i / 8) * Math.PI * 2;
-        const x = 64 + Math.cos(a) * 46;
-        const y = 64 + Math.sin(a) * 46;
-        ctx.beginPath();
-        ctx.arc(x, y, 4, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = "#1c2026";
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      }
-      eaglePedestalTex = new THREE.CanvasTexture(c);
-      eaglePedestalTex.colorSpace = THREE.SRGBColorSpace;
-      eaglePedestalTex.needsUpdate = true;
     }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    eagleTexCache.plate = tex;
+    return tex;
+  }
+
+  /** 零件描述（几何 + 材质 + 变换），便于左右镜像与按材质合批 */
+  function eaglePart(list, geo, material, x, y, z, rx, ry, rz, sx, sy, sz) {
+    list.push({ geo, material, x, y, z, rx, ry, rz, sx, sy, sz });
+  }
+
+  /** 关于 x=0 平面镜像：位置 x 取反，欧拉角 ry / rz 取反（rx 不变） */
+  function mirrorEagleParts(parts) {
+    return parts.map((p) => ({
+      geo: p.geo, material: p.material, x: -p.x, y: p.y, z: p.z,
+      rx: p.rx, ry: -p.ry, rz: -p.rz, sx: p.sx, sy: p.sy, sz: p.sz,
+    }));
+  }
+
+  /** 按材质合批成少量 Mesh（变换烘焙进几何）；deadMatOf 给鹰身零件挂焦黑材质 */
+  function mergeEagleParts(parts, deadMatOf, deadTint) {
+    const buckets = new Map();
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      const m = new THREE.Mesh(p.geo, p.material);
+      m.position.set(p.x, p.y, p.z);
+      m.rotation.set(p.rx, p.ry, p.rz);
+      m.scale.set(p.sx, p.sy, p.sz);
+      m.updateMatrix();
+      let list = buckets.get(p.material);
+      if (!list) {
+        list = [];
+        buckets.set(p.material, list);
+      }
+      list.push(m);
+    }
+    const out = [];
+    buckets.forEach((list, material) => {
+      const merged = new THREE.Mesh(mergeParts(list), material);
+      merged.castShadow = false;
+      merged.receiveShadow = true;
+      merged.matrixAutoUpdate = false;
+      merged.updateMatrix();
+      if (deadMatOf) merged.userData.deadMat = deadMatOf(material);
+      if (deadTint) merged.userData.deadTint = deadTint;
+      out.push(merged);
+    });
+    return out;
   }
 
   /**
-   * 基地老鹰：贴图徽章 + 少量网格（俯视/斜视都可读）
-   * 约 3 个 Mesh，死亡时只换贴图，复活重建即可还原
+   * 右翼零件（翼局部坐标：+X 向外、+Z 向前、原点在肩关节）
+   * 臂段 / 手段撑起前缘厚度；初级飞羽 7 片从翼尖前缘逐片向后展开；
+   * 次级飞羽 5 片填满翼根后缘；两层浅金覆羽压在飞羽根部，俯视呈鳞状层次。
    */
-  function makeEagleMesh() {
-    ensureEagleTextures();
-    const g = new THREE.Group();
-
-    const pedMat = new THREE.MeshPhongMaterial({
-      map: eaglePedestalTex,
-      shininess: 46,
-      specular: new THREE.Color(0x9aa0a8),
-    });
-    const emblemMat = new THREE.MeshPhongMaterial({
-      map: eagleTexAlive,
-      shininess: 20,
-      specular: new THREE.Color(0x665533),
-      transparent: true,
-      emissive: 0x6a4a10,
-      emissiveIntensity: 0.12,
-    });
-    const topMat = emblemMat.clone();
-    topMat.emissiveIntensity = 0.18;
-
-    // 1) 底座圆台
-    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.82, 0.16, 12), pedMat);
-    ped.position.y = 0.08;
-    g.add(ped);
-
-    // 2) 竖立徽章（斜视主视觉）
-    const board = new THREE.Mesh(new THREE.PlaneGeometry(1.35, 1.35), emblemMat);
-    board.position.set(0, 0.95, 0.02);
-    board.userData.eagleFace = true;
-    g.add(board);
-
-    // 3) 顶面徽章（俯视可读，略小）
-    const top = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15), topMat);
-    top.rotation.x = -Math.PI / 2;
-    top.position.set(0, 1.55, 0);
-    top.userData.eagleTop = true;
-    g.add(top);
-
-    g.userData.eagleMats = { emblemMat, topMat, pedMat };
-    g.traverse((o) => {
-      if (o.isMesh) {
-        o.castShadow = false;
-        o.receiveShadow = true;
-      }
-    });
-    return g;
+  function eagleWingParts(G, gold, goldDeep, goldHi) {
+    const W = [];
+    const put = (geo, material, x, y, z, rx, ry, rz, sx, sy, sz) =>
+      eaglePart(W, geo, material, x, y, z, rx, ry, rz, sx, sy, sz);
+    put(G.sphere, gold, 0.17, 0.015, 0.035, 0, 0, 0, 0.23, 0.065, 0.105);
+    put(G.sphere, gold, 0.40, 0.01, -0.005, 0, -0.06, 0, 0.15, 0.045, 0.075);
+    for (let i = 0; i < 7; i++) {
+      const a = 0.04 + i * 0.125;
+      const len = 0.56 - i * 0.022;
+      const bx = 0.33, bz = -0.03 - i * 0.022;
+      put(G.feather, i & 1 ? goldDeep : gold, bx + Math.cos(a) * len / 2, 0.012 - i * 0.0035,
+        bz - Math.sin(a) * len / 2, 0, a, 0, len / 2, 0.016, 0.036);
+    }
+    for (let i = 0; i < 5; i++) {
+      const a = 0.92 + i * 0.075;
+      const len = 0.34 - i * 0.012;
+      const bx = 0.04 + i * 0.064, bz = -0.07 - i * 0.012;
+      put(G.feather, i & 1 ? goldDeep : gold, bx + Math.cos(a) * len / 2, -0.008,
+        bz - Math.sin(a) * len / 2, 0, a, 0, len / 2, 0.014, 0.04);
+    }
+    for (let i = 0; i < 7; i++) {
+      const a = 0.1 + i * 0.13;
+      const len = 0.26 - i * 0.012;
+      const bx = 0.07 + i * 0.05, bz = -i * 0.03;
+      put(G.feather, goldHi, bx + Math.cos(a) * len / 2, 0.03,
+        bz - Math.sin(a) * len / 2, 0, a, 0, len / 2, 0.018, 0.05);
+    }
+    for (let i = 0; i < 6; i++) {
+      const a = i * 0.1;
+      const len = 0.17;
+      const bx = 0.05 + i * 0.075, bz = 0.075 - i * 0.028;
+      put(G.feather, gold, bx + Math.cos(a) * len / 2, 0.052,
+        bz - Math.sin(a) * len / 2, 0, a, 0, len / 2, 0.016, 0.042);
+    }
+    return W;
   }
 
-  /** 老鹰阵亡：切换灰败贴图（可逆：重建 mesh 即可） */
-  function markEagleDead(root) {
-    ensureEagleTextures();
-    const mats = root && root.userData && root.userData.eagleMats;
-    if (mats) {
-      mats.emblemMat.map = eagleTexDead;
-      mats.emblemMat.emissive.setHex(0x222222);
-      mats.emblemMat.emissiveIntensity = 0.05;
-      mats.emblemMat.needsUpdate = true;
-      mats.topMat.map = eagleTexDead;
-      mats.topMat.emissive.setHex(0x222222);
-      mats.topMat.emissiveIntensity = 0.05;
-      mats.topMat.needsUpdate = true;
-      mats.pedMat.color.setHex(0x555555);
-      mats.pedMat.shininess = 8;
-      mats.pedMat.specular.setHex(0x333333);
-      return;
+  /**
+   * 基地老鹰：全 3D 展翅金鹰纪念碑（占 2×2 格，原点在地面中心，面朝 +Z）
+   * 结构：root
+   *   ├─ 底座合批 Mesh（石台 / 金箍 / 铆钉顶板 / 铜球）
+   *   └─ eagleBody（鹰身合批 + 左右翼 Group，阵亡时倾倒垂翅）
+   */
+  function makeEagleMesh() {
+    const G = eagleGeometry();
+    // —— 材质：每次新建（阵亡会被换成焦黑材质，复活时整体重建）——
+    const gold = mat(0xd9a63a, { metalness: 0.78, roughness: 0.3, emissive: 0x6a4408, emissiveIntensity: 0.2 });
+    const goldDeep = mat(0xbf8e2c, { metalness: 0.78, roughness: 0.34, emissive: 0x5a3806, emissiveIntensity: 0.18 });
+    const goldHi = mat(0xf3cc5c, { metalness: 0.82, roughness: 0.22, emissive: 0x7a5510, emissiveIntensity: 0.24 });
+    const white = mat(0xf3efe4, { metalness: 0.2, roughness: 0.5, emissive: 0x4a4640, emissiveIntensity: 0.22 });
+    const beak = mat(0xe8982e, { metalness: 0.55, roughness: 0.32, emissive: 0x5a3208, emissiveIntensity: 0.2 });
+    const eye = mat(0x15120f, { metalness: 0.8, roughness: 0.15 });
+    const eyeHi = mat(0xffffff, { metalness: 0.1, roughness: 0.3, emissive: 0xffffff, emissiveIntensity: 0.6 });
+    const bronze = mat(0x9a7440, { metalness: 0.7, roughness: 0.42, emissive: 0x2a1a06, emissiveIntensity: 0.15 });
+    const stone = new THREE.MeshPhongMaterial({ map: eagleStoneTexture(), shininess: 12, specular: new THREE.Color(0x2a2c30) });
+    const plate = new THREE.MeshPhongMaterial({ map: eaglePlateTexture(), shininess: 40, specular: new THREE.Color(0x8a9098) });
+    // 阵亡焦黑材质（按原材质映射，保留明暗层次）
+    const deadGold = new THREE.MeshLambertMaterial({ color: 0x3b3835 });
+    const deadDeep = new THREE.MeshLambertMaterial({ color: 0x2f2c2a });
+    const deadWhite = new THREE.MeshLambertMaterial({ color: 0x706b64 });
+    const deadBeak = new THREE.MeshLambertMaterial({ color: 0x2a2724 });
+    const deadEye = new THREE.MeshLambertMaterial({ color: 0x0a0a0a });
+    const deadOf = (m) => (m === gold || m === goldHi ? deadGold
+      : m === goldDeep ? deadDeep : m === white ? deadWhite
+      : m === eye || m === eyeHi ? deadEye : deadBeak);
+
+    const root = new THREE.Group();
+
+    // —— 底座：两层石台 + 金箍 + 铆钉顶板 + 球托 + 铜球（赤道金环）——
+    const base = [];
+    const put = (geo, material, x, y, z, rx, ry, rz, sx, sy, sz) =>
+      eaglePart(base, geo, material, x, y, z, rx, ry, rz, sx, sy, sz);
+    put(G.tier, stone, 0, 0.07, 0, 0, 0, 0, 0.92, 0.14, 0.92);
+    put(G.tier, stone, 0, 0.19, 0, 0, 0, 0, 0.78, 0.10, 0.78);
+    put(G.cyl, goldDeep, 0, 0.255, 0, 0, 0, 0, 0.72, 0.03, 0.72);
+    put(G.tier, stone, 0, 0.30, 0, 0, 0, 0, 0.66, 0.06, 0.66);
+    put(G.disc, plate, 0, 0.334, 0, -Math.PI / 2, 0, 0, 0.64, 0.64, 1);
+    put(G.cyl, bronze, 0, 0.36, 0, 0, 0, 0, 0.14, 0.06, 0.14);
+    put(G.sphere, bronze, 0, 0.60, 0, 0, 0, 0, 0.27, 0.27, 0.27);
+    put(G.ring, gold, 0, 0.60, 0, Math.PI / 2, 0, 0, 0.27, 0.27, 0.27);
+    for (const m of mergeEagleParts(base, null, 0.5)) root.add(m);
+
+    // —— 鹰身（局部原点在铜球顶，面朝 +Z）——
+    const bird = new THREE.Group();
+    bird.position.y = 0.87;
+    const body = [];
+    const bput = (geo, material, x, y, z, rx, ry, rz, sx, sy, sz) =>
+      eaglePart(body, geo, material, x, y, z, rx, ry, rz, sx, sy, sz);
+    // 躯干：前倾挺胸 + 背部肩胛
+    bput(G.sphere, gold, 0, 0.42, 0, 0.12, 0, 0, 0.24, 0.34, 0.21);
+    bput(G.sphere, gold, 0, 0.33, 0.09, 0.1, 0, 0, 0.17, 0.2, 0.12);
+    bput(G.sphere, goldDeep, 0, 0.60, -0.04, 0.2, 0, 0, 0.2, 0.12, 0.16);
+    // 颈 + 头（白）
+    bput(G.sphere, white, 0, 0.74, 0.05, 0, 0, 0, 0.1, 0.14, 0.1);
+    bput(G.sphere, white, 0, 0.86, 0.08, 0, 0, 0, 0.14, 0.135, 0.15);
+    // 颈部羽领：一圈下垂小羽
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      bput(G.feather, white, Math.cos(a) * 0.115, 0.68, 0.04 + Math.sin(a) * 0.115,
+        0, Math.PI - a, 0.75, 0.03, 0.06, 0.022);
     }
+    // 喙：上喙前伸略下勾 + 下喙 + 喙尖钩
+    bput(G.cone, beak, 0, 0.855, 0.30, Math.PI / 2 + 0.1, 0, 0, 0.052, 0.17, 0.05);
+    bput(G.cone, beak, 0, 0.815, 0.265, Math.PI / 2 + 0.05, 0, 0, 0.038, 0.1, 0.034);
+    bput(G.sphere, beak, 0, 0.825, 0.385, 0, 0, 0, 0.026, 0.035, 0.026);
+    // 眼 + 高光 + 眉脊（压出凶相）
+    for (const s of [1, -1]) {
+      bput(G.sphere, eye, s * 0.082, 0.885, 0.19, 0, 0, 0, 0.024, 0.024, 0.024);
+      bput(G.sphere, eyeHi, s * 0.09, 0.893, 0.205, 0, 0, 0, 0.008, 0.008, 0.008);
+      bput(G.feather, white, s * 0.085, 0.918, 0.175, 0, s * 0.45, s * 0.3, 0.052, 0.016, 0.04);
+    }
+    // 尾羽：白，5 片扇形向后下方展开
+    for (let i = -2; i <= 2; i++) {
+      const b = i * 0.16, tilt = -0.5, len = 0.44 - Math.abs(i) * 0.035;
+      const dx = Math.sin(b), dy = Math.cos(b) * Math.sin(tilt), dz = -Math.cos(b) * Math.cos(tilt);
+      bput(G.feather, white, dx * len / 2, 0.22 + dy * len / 2, -0.18 + dz * len / 2,
+        tilt, Math.PI / 2 - b, 0, len / 2, 0.014, 0.055);
+    }
+    // 腿 + 爪（抓在铜球顶）
+    for (const s of [1, -1]) {
+      bput(G.cyl, beak, s * 0.095, 0.10, 0.10, 0, 0, 0, 0.026, 0.14, 0.026);
+      bput(G.sphere, beak, s * 0.095, 0.025, 0.12, 0, 0, 0, 0.04, 0.03, 0.05);
+      bput(G.feather, beak, s * 0.095, -0.012, 0.165, 0.5, 0, 0, 0.018, 0.015, 0.06);
+      bput(G.feather, beak, s * 0.125, -0.012, 0.15, 0.5, s * 0.5, 0, 0.017, 0.014, 0.058);
+      bput(G.feather, beak, s * 0.065, -0.012, 0.15, 0.5, -s * 0.5, 0, 0.017, 0.014, 0.058);
+      bput(G.feather, beak, s * 0.095, -0.01, 0.075, -0.45, 0, 0, 0.016, 0.014, 0.05);
+    }
+    for (const m of mergeEagleParts(body, deadOf)) bird.add(m);
+
+    // —— 双翼：右翼建模，左翼镜像；上反 26°、略后掠 ——
+    const wingRParts = eagleWingParts(G, gold, goldDeep, goldHi);
+    const wingR = new THREE.Group();
+    const wingL = new THREE.Group();
+    for (const m of mergeEagleParts(wingRParts, deadOf)) wingR.add(m);
+    for (const m of mergeEagleParts(mirrorEagleParts(wingRParts), deadOf)) wingL.add(m);
+    wingR.position.set(0.19, 0.50, 0.03);
+    wingR.rotation.set(0, 0.12, 0.45);
+    wingL.position.set(-0.19, 0.50, 0.03);
+    wingL.rotation.set(0, -0.12, -0.45);
+    bird.add(wingR, wingL);
+    root.add(bird);
+
+    root.userData.eagleBody = bird;
+    root.userData.eagleWings = [wingR, wingL];
+    return root;
+  }
+
+  /** 老鹰阵亡：鹰身换焦黑材质、底座压暗，整体倾倒垂翅（复活时 scene 会重建模型） */
+  function markEagleDead(root) {
+    const u = root.userData || (root.userData = {});
     root.traverse((o) => {
-      if (o.isMesh) o.material = new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 1 });
+      if (!o.isMesh) return;
+      if (o.userData.deadMat) {
+        const old = o.material;
+        o.material = o.userData.deadMat;
+        if (old && old.dispose) old.dispose();
+      } else if (o.userData.deadTint) {
+        o.material = o.material.clone();
+        o.material.color.multiplyScalar(o.userData.deadTint);
+        if (o.material.emissive) o.material.emissive.setHex(0x000000);
+      }
     });
+    if (u.eagleBody) {
+      u.eagleBody.rotation.z = 0.22;
+      u.eagleBody.rotation.x = -0.08;
+      u.eagleBody.position.y -= 0.04;
+    }
+    if (u.eagleWings) {
+      u.eagleWings[0].rotation.z = -0.5;
+      u.eagleWings[1].rotation.z = 0.5;
+    }
   }
 
   const POWERUP_THEME = {
@@ -1064,6 +1108,7 @@ const Tanks3D = (() => {
     emp:    { accent: "#60a5fa", soft: "#bfdbfe", deep: "#1e3a6e", label: "电" },
     drill:  { accent: "#fbbf24", soft: "#fde68a", deep: "#7a4a10", label: "破" },
     rapid:  { accent: "#fb7185", soft: "#fecdd3", deep: "#7a1830", label: "连" },
+    ship:   { accent: "#53d7e8", soft: "#b8f1f8", deep: "#0e5468", label: "船" },
   };
 
   const powerupTexCache = {};
@@ -1176,33 +1221,63 @@ const Tanks3D = (() => {
         }
       }
     } else if (kind === "life") {
-      ctx.beginPath();
-      const s = size * 0.011;
-      ctx.moveTo(0, 6 * s);
-      ctx.bezierCurveTo(0, 2 * s, -8 * s, -2 * s, -8 * s, -8 * s);
-      ctx.bezierCurveTo(-8 * s, -14 * s, 0, -14 * s, 0, -8 * s);
-      ctx.bezierCurveTo(0, -14 * s, 8 * s, -14 * s, 8 * s, -8 * s);
-      ctx.bezierCurveTo(8 * s, -2 * s, 0, 2 * s, 0, 6 * s);
+      // 俯视坦克（加命 = 坦克增援）：双履带 + 车体 + 炮塔炮管
+      ctx.fillRect(-size * 0.19, -size * 0.14, size * 0.07, size * 0.36);   // 左履带
+      ctx.strokeRect(-size * 0.19, -size * 0.14, size * 0.07, size * 0.36);
+      ctx.fillRect(size * 0.12, -size * 0.14, size * 0.07, size * 0.36);    // 右履带
+      ctx.strokeRect(size * 0.12, -size * 0.14, size * 0.07, size * 0.36);
+      ctx.fillRect(-size * 0.12, -size * 0.09, size * 0.24, size * 0.28);   // 车体
+      ctx.strokeRect(-size * 0.12, -size * 0.09, size * 0.24, size * 0.28);
+      ctx.fillRect(-size * 0.025, -size * 0.22, size * 0.05, size * 0.22);  // 炮管
+      ctx.strokeRect(-size * 0.025, -size * 0.22, size * 0.05, size * 0.22);
+      ctx.beginPath();                                                      // 炮塔
+      ctx.arc(0, size * 0.07, size * 0.07, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     } else if (kind === "boot") {
+      // 侧视靴子剪影：左侧靴筒 + 右伸脚掌，鞋底/靴口高光 + 速度线
       ctx.beginPath();
-      ctx.moveTo(-size * 0.12, -size * 0.12);
-      ctx.lineTo(size * 0.06, -size * 0.14);
-      ctx.lineTo(size * 0.14, size * 0.02);
-      ctx.lineTo(size * 0.02, size * 0.16);
-      ctx.lineTo(-size * 0.14, size * 0.12);
-      ctx.closePath();
+      ctx.moveTo(-size * 0.11, -size * 0.22);                                  // 靴筒后上
+      ctx.lineTo(size * 0.02, -size * 0.22);                                   // 靴筒前上
+      ctx.lineTo(size * 0.02, -size * 0.02);                                   // 靴筒前缘
+      ctx.quadraticCurveTo(size * 0.02, size * 0.06, size * 0.10, size * 0.07); // 脚背弧
+      ctx.quadraticCurveTo(size * 0.18, size * 0.08, size * 0.20, size * 0.15); // 脚尖弧
+      ctx.lineTo(size * 0.20, size * 0.19);                                    // 鞋头落地
+      ctx.lineTo(-size * 0.11, size * 0.19);                                   // 鞋底
+      ctx.closePath();                                                         // 后跟回包
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = theme.soft;
-      ctx.fillRect(-size * 0.14, size * 0.08, size * 0.2, size * 0.05);
+      ctx.fillRect(-size * 0.11, size * 0.14, size * 0.31, size * 0.05);       // 鞋底条
+      ctx.fillRect(-size * 0.135, -size * 0.24, size * 0.155, size * 0.05);    // 靴口沿
+      ctx.strokeStyle = theme.soft;
+      ctx.lineWidth = Math.max(1.5, size * 0.03);
+      ctx.beginPath();                                                         // 速度线
+      ctx.moveTo(-size * 0.24, -size * 0.04);
+      ctx.lineTo(-size * 0.15, -size * 0.04);
+      ctx.moveTo(-size * 0.22, size * 0.06);
+      ctx.lineTo(-size * 0.14, size * 0.06);
+      ctx.stroke();
     } else if (kind === "heal") {
-      const arm = size * 0.06, len = size * 0.22;
-      ctx.fillRect(-arm, -len, arm * 2, len * 2);
-      ctx.fillRect(-len, -arm, len * 2, arm * 2);
-      ctx.strokeRect(-arm, -len, arm * 2, len * 2);
-      ctx.strokeRect(-len, -arm, len * 2, arm * 2);
+      // 扳手：斜置开口扳手 = V 形开口头部 + 手柄 + 中空尾环（维修）
+      ctx.rotate(Math.PI / 4);                                 // 斜 45° 站姿
+      const hy = -size * 0.14, R = size * 0.11;                // 头部圆心 / 半径
+      const a0 = -Math.PI / 2 - 0.7, a1 = -Math.PI / 2 + 0.7;  // 开口方位角
+      ctx.beginPath();                                         // 头部（大弧绕过底部）
+      ctx.moveTo(R * Math.cos(a0), hy + R * Math.sin(a0));
+      ctx.arc(0, hy, R, a0, a1, true);
+      ctx.lineTo(0, hy + size * 0.05);                         // 缺口谷点 → V 形钳口
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillRect(-size * 0.035, hy, size * 0.07, size * 0.32);  // 手柄
+      ctx.strokeRect(-size * 0.035, hy, size * 0.07, size * 0.32);
+      ctx.beginPath();                                         // 尾环（双弧反向挖孔）
+      ctx.arc(0, hy + size * 0.30, size * 0.085, 0, Math.PI * 2);
+      ctx.moveTo(size * 0.045, hy + size * 0.30);
+      ctx.arc(0, hy + size * 0.30, size * 0.045, 0, Math.PI * 2, true);
+      ctx.fill();
+      ctx.stroke();
     } else if (kind === "emp") {
       ctx.beginPath();
       ctx.arc(0, 0, size * 0.14, 0, Math.PI * 2);
@@ -1216,16 +1291,25 @@ const Tanks3D = (() => {
         ctx.stroke();
       }
     } else if (kind === "drill") {
+      // 钻头：T 型手柄 + 向下收尖的锥形钻身 + 斜向螺纹
+      ctx.fillStyle = theme.accent;
+      ctx.fillRect(-size * 0.15, -size * 0.24, size * 0.30, size * 0.06);      // T 型手柄
       ctx.beginPath();
-      ctx.moveTo(0, -size * 0.2);
-      ctx.lineTo(size * 0.12, size * 0.02);
-      ctx.lineTo(size * 0.04, size * 0.02);
-      ctx.lineTo(size * 0.04, size * 0.16);
-      ctx.lineTo(-size * 0.04, size * 0.16);
-      ctx.lineTo(-size * 0.04, size * 0.02);
-      ctx.lineTo(-size * 0.12, size * 0.02);
+      ctx.moveTo(-size * 0.07, -size * 0.16);                                  // 钻肩左
+      ctx.lineTo(size * 0.07, -size * 0.16);                                   // 钻肩右
+      ctx.lineTo(size * 0.05, size * 0.02);                                    // 锥身收窄
+      ctx.lineTo(0, size * 0.22);                                              // 钻尖
+      ctx.lineTo(-size * 0.05, size * 0.02);
       ctx.closePath();
       ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = theme.soft;
+      ctx.lineWidth = Math.max(1.5, size * 0.028);
+      ctx.beginPath();                                                         // 螺纹刻线
+      ctx.moveTo(-size * 0.055, -size * 0.07);
+      ctx.lineTo(size * 0.055, -size * 0.04);
+      ctx.moveTo(-size * 0.045, size * 0.02);
+      ctx.lineTo(size * 0.045, size * 0.05);
       ctx.stroke();
     } else if (kind === "rapid") {
       for (let i = 0; i < 3; i++) {
@@ -1238,6 +1322,31 @@ const Tanks3D = (() => {
         ctx.fillStyle = i === 1 ? theme.soft : theme.accent;
         ctx.fill();
       }
+    } else if (kind === "ship") {
+      // 帆船：梯形船体 + 桅杆三角帆 + 船下水波
+      ctx.beginPath();                                  // 船体
+      ctx.moveTo(-size * 0.18, size * 0.04);
+      ctx.lineTo(size * 0.18, size * 0.04);
+      ctx.lineTo(size * 0.10, size * 0.16);
+      ctx.lineTo(-size * 0.10, size * 0.16);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();                                  // 三角帆
+      ctx.moveTo(0, -size * 0.22);
+      ctx.lineTo(size * 0.13, size * 0.0);
+      ctx.lineTo(-size * 0.02, size * 0.0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = theme.soft;                     // 水波
+      ctx.lineWidth = Math.max(1.5, size * 0.028);
+      ctx.beginPath();
+      ctx.moveTo(-size * 0.16, size * 0.22);
+      ctx.lineTo(-size * 0.08, size * 0.20);
+      ctx.moveTo(-size * 0.02, size * 0.23);
+      ctx.lineTo(size * 0.06, size * 0.21);
+      ctx.stroke();
     } else {
       ctx.font = `bold ${Math.floor(size * 0.28)}px sans-serif`;
       ctx.textAlign = "center";

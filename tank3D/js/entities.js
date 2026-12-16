@@ -46,6 +46,7 @@ class Tank {
     this.bag = [];            // 战前购买的道具队列（最多 CFG.BAG_SLOTS）
     this.boostTimer = 0;      // 疾行靴剩余帧
     this.rapidTimer = 0;      // 连射匣剩余帧
+    this.ship = false;        // 轮船：可渡水地形（永久，死亡失效）
 
     // 生命值（玩家 / 重型敌 / Boss）
     this.hp = 1;
@@ -76,11 +77,15 @@ class Tank {
     opts = opts || {};
     if (this.cooldown > 0 || !this.alive) return false;
     const maxB = this.isPlayer() ? (this.level >= 2 ? 2 : 1) : (this.kind === "boss" ? 3 : 1);
-    const mine = this.bullets.filter(b => !b.dead).length;
+    let mine = 0;
+    for (let i = 0; i < this.bullets.length; i++) if (!this.bullets[i].dead) mine++;
     if (mine >= maxB) return false;
     const d = DIRS[this.dir];
     // 从车体正中沿朝向伸出到炮口（与 Tanks3D.MUZZLE_Z / boss scale 对齐）
-    const muzzle = this.size === 2 ? 1.55 : 0.88;
+    let muzzle = this.size === 2 ? 1.55 : 0.88;
+    if (this.isPlayer() && CFG.TANK_LEVEL_SCALES) {
+      muzzle *= CFG.TANK_LEVEL_SCALES[this.level] || 1; // 低火力车体更小，炮口同步缩进
+    }
     const ox = this.cx + this.size / 2 + d.x * muzzle;
     const oy = this.cy + this.size / 2 + d.y * muzzle;
     this.bullets.push(new Bullet(
@@ -129,8 +134,12 @@ class Tank {
   }
 
   updateBullets() {
-    for (const b of this.bullets) b.update();
-    this.bullets = this.bullets.filter(b => !b.dead);
+    const bs = this.bullets;
+    for (let i = 0; i < bs.length; i++) bs[i].update();
+    // 原地剔除已消亡的子弹，不每 tick 新建数组
+    let alive = 0;
+    for (let i = 0; i < bs.length; i++) if (!bs[i].dead) bs[alive++] = bs[i];
+    bs.length = alive;
     if (this.cooldown > 0) this.cooldown--;
     if (this.hitFlash > 0) this.hitFlash--;
   }
@@ -144,7 +153,6 @@ class Bullet {
     this.owner = owner;   // "player" | "enemy"
     this.power = power;   // 1 普通 / 2 穿甲（破钢、双倍伤害）
     this.dead = false;
-    this.trail = [{ x, y }];
   }
 
   update() {
@@ -159,17 +167,13 @@ class Bullet {
       this.y += (d.y * v) / steps;
       Game.bulletHit(this);
     }
-    if (!this.dead) {
-      this.trail.unshift({ x: this.x, y: this.y });
-      if (this.trail.length > 5) this.trail.length = 5;
-    }
   }
 }
 
-// 经典六件套 + 疾行 / 维修 / 电磁 / 破障 / 连射
+// 经典六件套 + 疾行 / 维修 / 电磁 / 破障 / 连射 / 轮船
 const POWERUP_KINDS = [
   "star", "helmet", "bomb", "timer", "wall", "life",
-  "boot", "heal", "emp", "drill", "rapid",
+  "boot", "heal", "emp", "drill", "rapid", "ship",
 ];
 
 class Powerup {

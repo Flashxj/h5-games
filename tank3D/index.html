@@ -7,12 +7,13 @@
 <meta name="theme-color" content="#1a1610">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='18' fill='%230a0c10'/%3E%3Crect x='18' y='30' width='64' height='46' rx='6' fill='%23e8c93f'/%3E%3Crect x='10' y='26' width='8' height='54' rx='3' fill='%23a8892a'/%3E%3Crect x='82' y='26' width='8' height='54' rx='3' fill='%23a8892a'/%3E%3Crect x='44' y='8' width='12' height='30' rx='3' fill='%23f5f5f5'/%3E%3C/svg%3E">
 <title>坦克大战 3D · TANK BATTLE</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;800&family=Noto+Sans+SC:wght@500;700;900&display=swap" rel="stylesheet">
+<!-- 零外部资源：不引 Web 字体（Google Fonts 已移除），字体用 style.css 里的系统字体回退 -->
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="menu-open">
+<!-- menu-open：标题屏整条隐藏顶栏（见 style.css body.menu-open）。
+     必须写在 HTML 里而不是等 Game.init() 再打：Three.js 加载 + 场景构建期间页面已先绘制，
+     否则顶栏会先显示一下再被脚本淡出，看起来像闪了一下。离开菜单时由 hideAllExcept 摘掉 -->
 <div class="page-bg" aria-hidden="true"></div>
 <header class="topbar">
   <h1 class="logo">坦克大战 3D<span>BATTLE CITY · STEREO</span></h1>
@@ -41,7 +42,6 @@
       <div class="bag-slots" id="p1-bag" aria-label="P1 道具栏">
         <i class="bag-slot" id="p1-slot-0"></i>
         <i class="bag-slot" id="p1-slot-1"></i>
-        <i class="bag-slot" id="p1-slot-2"></i>
       </div>
     </div>
 
@@ -87,8 +87,8 @@
             <div class="menu-best">最远抵达 <b id="menu-best">第 1 关</b></div>
           </div>
           <div class="menu-help">
-            <div><b>P1</b> WASD · 空格 · F道具　　<b>P2</b> 方向键 · 回车 · 0道具</div>
-            <div>手柄①P1 / ②P2 · A 开火 · LB 道具 · Start 暂停</div>
+            <!-- 操作说明统一放在底部系统栏（手柄提示并入手柄行），这里只留菜单自身的导航提示，避免同屏重复 -->
+            <div><b>↑ ↓</b> 选择模式　　<b>← →</b> 切换难度　　<b>回车 / A</b> 确认</div>
           </div>
         </div>
       </div>
@@ -177,7 +177,6 @@
       <div class="bag-slots" id="p2-bag" aria-label="P2 道具栏">
         <i class="bag-slot" id="p2-slot-0"></i>
         <i class="bag-slot" id="p2-slot-1"></i>
-        <i class="bag-slot" id="p2-slot-2"></i>
       </div>
     </div>
   </div>
@@ -197,11 +196,6 @@
       <button id="btn-mute" class="btn" title="音效开关">音效</button>
     </div>
   </div>
-
-  <footer class="footer">
-    <span>保卫基地老鹰</span>
-    <span>★火力 · 护盾 · 清场 · 冻结 · 钢墙 · 加命</span>
-  </footer>
 </main>
 
 <script src="lib/three.min.js"></script>

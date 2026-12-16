@@ -99,8 +99,8 @@ for (let s = 0; s < STAGES.length; s++) {
 {
   const entSrc = fs.readFileSync(path.join(__dirname, "js/entities.js"), "utf8");
   check("道具种类含新扩展", /boot/.test(entSrc) && /heal/.test(entSrc) && /emp/.test(entSrc) && /drill/.test(entSrc) && /rapid/.test(entSrc));
-  const kinds = ["star", "helmet", "bomb", "timer", "wall", "life", "boot", "heal", "emp", "drill", "rapid"];
-  check("道具种类共 11 种", (entSrc.match(/POWERUP_KINDS\s*=\s*\[([\s\S]*?)\]/) || [])[1]
+  const kinds = ["star", "helmet", "bomb", "timer", "wall", "life", "boot", "heal", "emp", "drill", "rapid", "ship"];
+  check("道具种类共 12 种", (entSrc.match(/POWERUP_KINDS\s*=\s*\[([\s\S]*?)\]/) || [])[1]
     ? kinds.every(k => entSrc.includes(`"${k}"`))
     : false);
 }
@@ -137,6 +137,8 @@ function makeCtxStub(board) {
 const requestedIds = new Set();
 const elCache = new Map();
 function makeEl(tag) {
+  // classList 用集合记录，测试可断言 hidden / leaving 等状态类
+  const classes = new Set();
   const el = {
     tagName: (tag || "div").toUpperCase(),
     style: {},
@@ -147,7 +149,14 @@ function makeEl(tag) {
     width: 0,
     height: 0,
     classList: {
-      add() {}, remove() {}, toggle() {}, contains() { return false; },
+      add(...cs) { for (const c of cs) classes.add(c); },
+      remove(...cs) { for (const c of cs) classes.delete(c); },
+      toggle(c, force) {
+        const on = force === undefined ? !classes.has(c) : !!force;
+        if (on) classes.add(c); else classes.delete(c);
+        return on;
+      },
+      contains(c) { return classes.has(c); },
     },
     addEventListener() {},
     removeEventListener() {},
@@ -298,19 +307,38 @@ if (G) {
   G.init();
   ticks(5);
   check("初始状态为菜单", G.debug().state === "menu");
+  check("启动即标题屏：body 带 menu-open（顶栏隐藏）", documentStub.body.classList.contains("menu-open"));
+
+  const titleEl = () => elCache.get("board-stage-title");
+  const ovIntro = () => elCache.get("ov-intro");
+  const ovShop = () => elCache.get("ov-shop");
 
   // 菜单 → 战前商店 → 过场 → 战斗
+  check("标题屏顶栏关卡名隐藏（行高常驻占位，不用 display）", titleEl().style.visibility === "hidden"
+    && titleEl().style.display !== "none");
   key("Enter");
   check("回车进入第 1 关商店", G.debug().state === "shop" && G.debug().stage === 0);
   check("战前补给不提前播放关卡音乐", bgmStarts.length === 0);
-  check("战前补给时隐藏战场关卡标题", elCache.get("board-stage-title").style.display === "none");
+  check("离开菜单：摘掉 menu-open，顶栏关卡名可见", !documentStub.body.classList.contains("menu-open")
+    && titleEl().style.visibility === "visible");
+  check("菜单→商店属遮罩间切换：商店不做 fadeIn（no-fade），菜单已隐藏", ovShop().classList.contains("no-fade")
+    && elCache.get("ov-menu").classList.contains("hidden"));
   leaveShop();
   check("商店确认后进入过场", G.debug().state === "intro");
   check("确认补给后才播放关卡音乐", bgmStarts.length === 1 && bgmStarts[0] === "battle");
+  check("过场遮罩切换：商店隐藏、横幅显示（自带 thinIn，不加 no-fade）且不带退场态", ovShop().classList.contains("hidden")
+    && !ovIntro().classList.contains("hidden") && !ovIntro().classList.contains("no-fade")
+    && !ovIntro().classList.contains("leaving"));
+  check("横幅期间顶栏关卡名隐藏（横幅已有关卡名，不同屏重复）", titleEl().style.visibility === "hidden");
   advance(1600);
   check("过场结束进入战斗", G.debug().state === "play");
-  check("战斗 HUD 显示本关标题", elCache.get("board-stage-title").textContent === "第 1 关 · 经典演武场"
-    && elCache.get("board-stage-title").style.display === "block");
+  check("战斗 HUD 只显示关卡名（关号由顶栏「关卡」stat 显示，不重复）", titleEl().textContent === "经典演武场"
+    && elCache.get("hud-stage").textContent === "第 1 关"
+    && titleEl().style.visibility === "visible");
+  check("横幅淡出而非瞬间消失：进入战斗时带 leaving，淡完才隐藏", ovIntro().classList.contains("leaving")
+    && !ovIntro().classList.contains("hidden"));
+  advance(400);
+  check("横幅淡出后隐藏", ovIntro().classList.contains("hidden") && !ovIntro().classList.contains("leaving"));
   AudioRef.startBgm = originalStartBgm;
   AudioRef.stopBgm = originalStopBgm;
 
@@ -379,8 +407,20 @@ if (G) {
   ticks(30);
   key("KeyP");
   check("P 键暂停", G.debug().state === "paused");
+  check("战斗→暂停：从场景淡入（无 no-fade）", !elCache.get("ov-pause").classList.contains("no-fade")
+    && !elCache.get("ov-pause").classList.contains("hidden"));
   key("KeyP");
   check("P 键恢复", G.debug().state === "play");
+  check("恢复时暂停遮罩淡出（leaving），淡完才隐藏", elCache.get("ov-pause").classList.contains("leaving")
+    && !elCache.get("ov-pause").classList.contains("hidden"));
+  advance(400);
+  check("暂停遮罩淡出后隐藏", elCache.get("ov-pause").classList.contains("hidden")
+    && !elCache.get("ov-pause").classList.contains("leaving"));
+  // 淡出中途再次暂停：应取消淡出并重新显示
+  key("KeyP"); key("KeyP"); key("KeyP");
+  check("淡出中途再暂停", G.debug().state === "paused" && !elCache.get("ov-pause").classList.contains("leaving")
+    && !elCache.get("ov-pause").classList.contains("hidden"));
+  key("KeyP");
 
   // ---- Boss 关流程 ----
   startPlay(3);
@@ -1019,7 +1059,7 @@ if (G) {
   {
     const prices = win.__exports.CFG.SHOP_PRICES;
     check("商店价格表齐全", !!prices && prices.heal === 800 && prices.life === 3000 && prices.bomb === 2500);
-    check("背包格数配置", win.__exports.CFG.BAG_SLOTS === 3);
+    check("背包格数配置", win.__exports.CFG.BAG_SLOTS === 2);
     check("开局补给分", win.__exports.CFG.SHOP_START_SCORE === 2000);
     G.debug().backToMenu();
     ticks(5);
@@ -1030,19 +1070,19 @@ if (G) {
     p.score = 5000;
     check("买维修扣分入包", G.debug().buyShopItem(0, "heal") === true && p.score === 4200 && p.bag[0] === "heal");
     check("买护盾入第二格", G.debug().buyShopItem(0, "helmet") === true && p.bag.length === 2);
-    check("买疾行入第三格", G.debug().buyShopItem(0, "boot") === true && p.bag.length === 3);
-    check("满包拒绝购买", G.debug().buyShopItem(0, "star") === false && p.bag.length === 3);
+    check("满包拒绝购买", G.debug().buyShopItem(0, "boot") === false && p.bag.length === 2);
+    check("满包拒绝购买其他道具", G.debug().buyShopItem(0, "star") === false && p.bag.length === 2);
     pastShopIntro();
     check("商店后进入战斗", G.debug().state === "play");
     p.spawnFx = 0;
     const scoreBefore = p.score;
-    check("F 键使用队首道具", G.debug().useBagItem(0) === true && p.bag.length === 2 && p.bag[0] === "helmet");
+    check("F 键使用队首道具", G.debug().useBagItem(0) === true && p.bag.length === 1 && p.bag[0] === "helmet");
     check("商店道具不加拾取分", p.score === scoreBefore);
     check("HP 已修复", p.hp === p.maxHp);
     key("KeyF");
     ticks(2);
     up("KeyF");
-    check("键盘 F 再消一格", p.bag.length === 1 && p.bag[0] === "boot");
+    check("键盘 F 再消一格", p.bag.length === 0);
 
     // 双人分栏：P1/P2 各自购买
     G.debug().backToMenu();
@@ -1088,16 +1128,152 @@ if (G) {
     advance(1600);
   }
 
+  // ---- 商店布局：卡片不超出战场、光标按网格列数移动、开战时页面滚动复位 ----
+  section("商店布局");
+  {
+    // 页面滚动复位：用计数桩替代 window.scrollTo
+    let scrollCalls = 0;
+    win.scrollTo = () => { scrollCalls++; };
+    G.debug().backToMenu();
+    ticks(5);
+    check("回菜单时复位页面滚动", scrollCalls >= 1);
+
+    // 单人 6 列：W/S 上下移动 6 格，A/D 左右移动 1 格
+    scrollCalls = 0;
+    G.debug().startGame(1);
+    check("单人商店列数 6", G.debug().shopCols() === 6);
+    check("进商店时复位页面滚动", scrollCalls >= 1 && G.debug().state === "shop");
+    key("KeyS");
+    check("单人 S 下移一整行（6 格）", G.debug().shopSel[0] === 6);
+    key("KeyD");
+    check("D 右移一格", G.debug().shopSel[0] === 7);
+    key("KeyW"); key("KeyA");
+    check("W 上移一行、A 左移一格", G.debug().shopSel[0] === 0);
+    key("KeyS"); key("KeyA");
+    check("第 2 行 A 左移一格", G.debug().shopSel[0] === 5);
+    key("KeyW");
+    check("首行 W 夹到 0", G.debug().shopSel[0] === 0);
+    key("KeyS"); key("KeyS");
+    check("末行 S 夹到最后一个道具", G.debug().shopSel[0] === 11);
+    key("KeyD");
+    check("末尾 D 夹住不越界", G.debug().shopSel[0] === 11);
+    key("KeyW"); key("KeyD"); key("KeyD");
+    check("回到第 2 行第 2 格（下标 7 = 钢墙）", G.debug().shopSel[0] === 7);
+    const ps = G.debug().players[0];
+    ps.score = 9000; ps.bag = [];
+    key("Space");
+    check("空格购买当前光标道具", ps.bag[0] === "wall" && ps.score === 9000 - win.__exports.CFG.SHOP_PRICES.wall);
+    scrollCalls = 0;
+    G.debug().confirmShop();
+    check("开战时复位页面滚动", scrollCalls >= 1 && G.debug().state === "intro");
+    advance(1600);
+
+    // 双人 4 列：P1 与 P2 各自按列数移动
+    G.debug().backToMenu();
+    ticks(5);
+    G.debug().startGame(2);
+    check("双人商店列数 4", G.debug().shopCols() === 4 && G.debug().state === "shop");
+    key("KeyS");
+    check("双人 P1 S 下移 4 格", G.debug().shopSel[0] === 4);
+    key("ArrowDown");
+    check("双人 P2 ↓ 下移 4 格", G.debug().shopSel[1] === 4 && G.debug().shopSel[0] === 4);
+    key("ArrowRight");
+    check("双人 P2 → 右移一格", G.debug().shopSel[1] === 5);
+    G.debug().confirmShop();
+    advance(1600);
+    delete win.scrollTo;
+
+    // 样式约束：商店卡片以战场高度为上限，内部滚动不连锁到页面
+    const css = fs.readFileSync(path.join(__dirname, "style.css"), "utf8");
+    const shopCardRule = (css.match(/\.shop-card\s*\{[^}]*\}/) || [""])[0];
+    check("商店卡片上限取战场高度", /max-height:\s*calc\(100% - \d+px\)/.test(shopCardRule));
+    check("商店卡片滚动不连锁页面", /overscroll-behavior:\s*contain/.test(shopCardRule));
+    check("商店卡片不再按视口 88vh 限高", !/88vh/.test(shopCardRule));
+  }
+
+  // ---- 轮船道具：渡水 ----
+  section("轮船渡水");
+  {
+    check("轮船价格入表", win.__exports.CFG.SHOP_PRICES.ship === 1500);
+    G.debug().backToMenu();
+    ticks(5);
+    G.debug().startStage(1); // 第 2 关水域要塞，必有水域
+    check("进入商店", G.debug().state === "shop");
+    const p = G.debug().players[0];
+    p.score = 5000;
+    check("购买轮船入包", G.debug().buyShopItem(0, "ship") === true && p.bag.includes("ship"));
+    pastShopIntro();
+    check("商店后进入战斗", G.debug().state === "play");
+    // useBagItem 有出生保护守卫（spawnFx > 0 拒用），而 advance 只推定时器不跑逻辑帧，
+    // 进战斗后还没跑过一帧——先清掉出生保护和流弹干扰，再使用道具
+    p.spawnFx = 0;
+    p.shield = 99999;        // 测试期间免受流弹干扰
+    for (const e of G.debug().enemies) { e.alive = false; e.dying = 0; } // 清场防碰撞干扰
+    G.debug().useBagItem(0);
+    check("轮船效果生效", p.ship === true);
+
+    // 找一块上邻可通行格的水格，玩家从下方北上渡水
+    const d = G.debug();
+    const pass = (t) => t === 0 || t === 4 || t === 5;
+    let wx = -1, wy = -1;
+    for (let y = 2; y < win.__exports.CFG.ROWS - 2 && wx < 0; y++) {
+      for (let x = 2; x < win.__exports.CFG.COLS - 2 && wx < 0; x++) {
+        if (d.map[y][x] === 3 && d.map[y + 1] && pass(d.map[y + 1][x])) { wx = x; wy = y; }
+      }
+    }
+    check("本关存在邻水通路", wx >= 0);
+    if (wx >= 0) {
+      p.cx = wx; p.cy = wy + 1; p.ship = false;
+      key("KeyW"); ticks(30); up("KeyW");
+      check("无船被水拦截", Math.abs(p.cy - (wy + 1)) < 0.02);
+      p.cx = wx; p.cy = wy + 1; p.ship = true;
+      key("KeyW"); ticks(30); up("KeyW");
+      check("有船渡水北进", p.cy < wy + 0.9 && Math.abs(p.cx - wx) < 0.3);
+    }
+    G.debug().backToMenu();
+    ticks(5);
+  }
+
   // ---- HTML 引用完整性 ----
   section("交付检查");
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
   const htmlIds = new Set([...html.matchAll(/id="([^"]+)"/g)].map(m => m[1]));
-  const missing = [...requestedIds].filter(id => !htmlIds.has(id));
+  // 运行时动态创建的元素 id（buildShopPanel 用 createElement 造商店面板后按 id 回查），
+  // 本来就不在静态 HTML 里，不能算缺失
+  const dynamicIds = new Set(["shop-panel-0", "shop-panel-1"]);
+  const missing = [...requestedIds].filter(id => !htmlIds.has(id) && !dynamicIds.has(id));
   check(`HTML 包含全部脚本引用的元素 ID（缺失: ${missing.join(",") || "无"}）`, missing.length === 0);
   check("关卡标题位于右上统计下方且不在战场 HUD 内",
     html.indexOf('id="board-stage-title"') < html.indexOf('id="board-hud-tr"')
       && html.includes('class="top-right-info"'));
   check("HTML 含战前商店与左右 HUD", html.includes('id="ov-shop"') && html.includes("pilot-block") && html.includes("board-hud-tr"));
+  // 同屏文字不重复：标题屏顶栏隐藏、操作说明只在系统栏、页脚（与副标题/道具表重复）已删
+  const cssSrc = fs.readFileSync(path.join(__dirname, "style.css"), "utf8");
+  const gameSrc = fs.readFileSync(path.join(__dirname, "js/game.js"), "utf8");
+  check("标题屏隐藏顶栏（logo/难度/最远只在菜单卡显示一次）", /body\.menu-open\s+\.topbar\s*\{[^}]*visibility:\s*hidden/.test(cssSrc)
+    && /setMenuOpen\(id === "ov-menu"\)/.test(gameSrc) && /setMenuOpen\(true\)/.test(gameSrc));
+  const menuHelpIdx = html.indexOf('class="menu-help"');
+  const menuHelp = menuHelpIdx >= 0 ? html.slice(menuHelpIdx, menuHelpIdx + 400) : "";
+  check("菜单不再重复操作说明（统一在系统栏）", menuHelpIdx >= 0 && !/WASD/.test(menuHelp) && !/方向键/.test(menuHelp));
+  check("手柄开火/暂停提示并入手柄行", /A 开火 · Start 暂停/.test(gameSrc) && html.includes('id="gp-ctl-text"'));
+  check("页脚已移除（副标题与道具表重复）", !html.includes("<footer") && !/\.footer\s*\{/.test(cssSrc));
+  // 过场不闪：首屏即隐藏顶栏、画布首帧后淡入、横幅底色从商店色过渡并淡出退场、顶栏关卡名常驻占位
+  const sceneSrc = fs.readFileSync(path.join(__dirname, "js/scene.js"), "utf8");
+  check("首屏即标题屏：body 初始带 menu-open（不等脚本，避免顶栏先显示再消失）", /<body class="menu-open">/.test(html));
+  check("画布首帧渲染后才淡入（不先黑一下再出现场景）", /canvas\.webgl-board\s*\{[^}]*opacity:\s*0\s*;/.test(cssSrc)
+    && /canvas\.webgl-board\.ready\s*\{\s*opacity:\s*1/.test(cssSrc) && /classList\.add\("ready"\)/.test(sceneSrc));
+  const thinRule = (cssSrc.match(/\.overlay\.thin\s*\{[^}]*\}/) || [""])[0];
+  check("横幅遮罩从商店底色过渡（不再从全透明淡入闪一下）", /animation:\s*thinIn/.test(thinRule) && !/fadeIn/.test(thinRule));
+  check("遮罩淡出退场（.overlay.leaving）而非瞬间消失", /\.overlay\.leaving\s*\{[^}]*opacity:\s*0/.test(cssSrc)
+    && /\.overlay\s*\{[^}]*transition:\s*opacity/.test(cssSrc)
+    && /classList\.add\("leaving"\)/.test(gameSrc) && /classList\.remove\("leaving"\)/.test(gameSrc));
+  check("遮罩→遮罩切换新遮罩不做 fadeIn（.overlay.no-fade）", /\.overlay\.no-fade\s*\{\s*animation:\s*none/.test(cssSrc)
+    && /classList\.toggle\("no-fade"/.test(gameSrc));
+  check("继续游戏也用淡出", /hideAllExcept\(null, CFG\.OVERLAY_FADE_MS\)/.test(gameSrc)
+    && win.__exports.CFG.OVERLAY_FADE_MS === 350);
+  check("顶栏关卡名常驻占位、只切 visibility（开战不把整页往下推）", /\.top-stage-title\s*\{[^}]*min-height:/.test(cssSrc)
+    && /boardStageTitle\.style\.visibility\s*=/.test(gameSrc) && !/boardStageTitle\.style\.display/.test(gameSrc));
+  check("页面滚动复位用平滑滚动（开战不猛跳）", /behavior:\s*"smooth"/.test(gameSrc));
   for (const f of files) {
     check(`HTML 引用脚本: ${f}`, html.includes(f));
   }

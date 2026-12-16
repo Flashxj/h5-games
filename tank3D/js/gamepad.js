@@ -21,12 +21,13 @@ const GamepadInput = (() => {
 
   let changeListener = null; // 连接变化回调
   let testPads = null;       // 冒烟测试注入的虚拟手柄
-  let lastSig = null;        // 连接指纹（变化检测）
+  let lastPadCount = 0;      // 上次轮询到的手柄数（连接变化检测之一）
+  let forceChange = false;   // 注入手柄后强制下一次轮询上报变化
 
   function makeSlot() {
     return {
       pad: null, padKey: "", connected: false, id: "",
-      prev: {}, edges: {},   // 上一帧按键 / 本帧按键沿
+      prev: {}, cur: {}, edges: {}, // 上一帧 / 本帧按键（两对象逐帧轮换，不新建）、本帧按键沿
       dir: -1, fire: false,  // 持续输入（移动方向 / 开火）
       nav: -1, hold: 0, impulse: -1, // 导航方向 / 按住帧数 / 本帧导航脉冲
     };
@@ -39,18 +40,19 @@ const GamepadInput = (() => {
     return null;
   }
 
+  const NO_PADS = [];
   function livePads() {
     const n = nav();
-    if (!n) return [];
+    if (!n) return NO_PADS;
     try {
       const all = n.getGamepads();
-      if (!all) return [];
+      if (!all) return NO_PADS;
       // 按硬件 index 排序，避免稀疏数组/热插拔导致 ①② 对调
       const list = [];
       for (let i = 0; i < all.length; i++) if (all[i]) list.push(all[i]);
-      list.sort((a, b) => (a.index || 0) - (b.index || 0));
+      if (list.length > 1) list.sort((a, b) => (a.index || 0) - (b.index || 0));
       return list;
-    } catch (e) { return []; }
+    } catch (e) { return NO_PADS; }
   }
 
   function pads() {
@@ -90,10 +92,12 @@ const GamepadInput = (() => {
     return pad ? (pad.id || "pad") + "#" + (pad.index === undefined ? i : pad.index) : "";
   }
 
+  // 更新一个槽位；返回该槽位的连接 / 设备身份是否变化（供 poll 汇总上报）
   function updateSlot(i, pad) {
     const s = slots[i];
     const key = padKeyOf(pad, i);
     const isNewDevice = !!pad && key !== s.padKey; // 新连接 / 换手柄
+    const identityChanged = (!!pad !== s.connected) || isNewDevice;
     s.pad = pad || null;
     s.padKey = key;
     s.connected = !!pad;
@@ -101,19 +105,27 @@ const GamepadInput = (() => {
     s.dir = -1; s.fire = false; s.impulse = -1;
 
     if (!pad) {
-      s.prev = {}; s.edges = {}; s.nav = -1; s.hold = 0;
-      return;
+      s.prev = {}; s.cur = {}; s.edges = {}; s.nav = -1; s.hold = 0; // 断开是罕见事件，这里新建无妨
+      return identityChanged;
     }
 
     const b = pad.buttons || [];
-    const cur = {};
-    for (const k of BTN_KEYS) cur[k] = btnOn(b, BTN[k]);
+    const cur = s.cur, prev = s.prev, e = s.edges;
+    for (let k = 0; k < BTN_KEYS.length; k++) {
+      const name = BTN_KEYS[k];
+      cur[name] = btnOn(b, BTN[name]);
+    }
     // 新连接的那次按压（浏览器要求按键才上报手柄）不产生事件，防误触发
-    if (isNewDevice) s.prev = cur;
-    const e = {};
-    for (const k of BTN_KEYS) e[k] = cur[k] && !s.prev[k];
+    if (isNewDevice) {
+      for (let k = 0; k < BTN_KEYS.length; k++) prev[BTN_KEYS[k]] = cur[BTN_KEYS[k]];
+    }
+    for (let k = 0; k < BTN_KEYS.length; k++) {
+      const name = BTN_KEYS[k];
+      e[name] = cur[name] && !prev[name];
+    }
+    // 轮换：本帧按键对象下一帧当作"上一帧"用，不每帧新建
     s.prev = cur;
-    s.edges = e;
+    s.cur = prev;
 
     s.dir = padDir(pad);
     s.fire = cur.A || cur.X || cur.RB || cur.RT;
@@ -127,15 +139,24 @@ const GamepadInput = (() => {
       }
     }
     if (isNewDevice) s.impulse = -1; // 连接帧同样不产生导航脉冲
+    return identityChanged;
   }
+
+  // 汇总事件对象逐帧复用（handleGamepad 只读不存）
+  const ev = {
+    up: false, right: false, down: false, left: false,
+    confirm: false, back: false, start: false, mute: false,
+  };
 
   // 每帧调用：更新状态、检测连接变化，返回汇总的离散事件（供菜单等使用）
   function poll() {
     const list = pads();
-    const sig = list.map(p => padKeyOf(p, -1)).join("|");
-    const changed = sig !== lastSig;
-    lastSig = sig;
-    for (let i = 0; i < 2; i++) updateSlot(i, list[i]);
+    let changed = forceChange || list.length !== lastPadCount;
+    forceChange = false;
+    lastPadCount = list.length;
+    for (let i = 0; i < 2; i++) {
+      if (updateSlot(i, list[i])) changed = true;
+    }
 
     if (changed && changeListener) {
       try {
@@ -143,10 +164,8 @@ const GamepadInput = (() => {
       } catch (e) { /* 回调异常不影响游戏 */ }
     }
 
-    const ev = {
-      up: false, right: false, down: false, left: false,
-      confirm: false, back: false, start: false, mute: false,
-    };
+    ev.up = ev.right = ev.down = ev.left = false;
+    ev.confirm = ev.back = ev.start = ev.mute = false;
     for (const s of slots) {
       if (s.impulse >= 0) ev[DIR_NAMES[s.impulse]] = true;
       ev.confirm = ev.confirm || s.edges.A || s.edges.START;
@@ -215,10 +234,15 @@ const GamepadInput = (() => {
     if (s) rumbleOne(s.pad, ms, weak, strong);
   }
 
+  // 已连接手柄数（无对象分配，战斗中每 tick 的槽位映射用这个）
+  function count() {
+    return (slots[0].connected ? 1 : 0) + (slots[1].connected ? 1 : 0);
+  }
+
   function status() {
     return {
       supported: !!nav(),
-      count: slots.filter(s => s.connected).length,
+      count: count(),
       slots: slots.map(s => ({ connected: s.connected, id: s.id, dir: s.dir, fire: s.fire })),
     };
   }
@@ -226,8 +250,8 @@ const GamepadInput = (() => {
   // 冒烟测试：注入虚拟手柄（传 null 恢复真实轮询）
   function injectPads(list) {
     testPads = list === null ? null : (list || []);
-    lastSig = null; // 强制下次 poll 触发连接变化
+    forceChange = true; // 强制下次 poll 触发连接变化
   }
 
-  return { init, poll, direction, firing, itemEdge, connected, slotState, rumble, status, injectPads };
+  return { init, poll, direction, firing, itemEdge, connected, slotState, rumble, status, count, injectPads };
 })();

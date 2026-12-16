@@ -41,11 +41,15 @@ const Scene3D = (() => {
     renderer.setPixelRatio(qs.pixelRatio);
     renderer.shadowMap.enabled = qs.shadows;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    // 泥土战场：暖灰雾，避免冷灰盖在黄土上发脏
-    renderer.setClearColor(0x8a7a62, 1);
+    // 只有静态地形（砖 / 钢层）投影，坦克 / 道具 / 粒子一律不投影：
+    // 阴影贴图无需每帧重渲，关掉自动更新，地形增删（addPart / removePart）时再置 needsUpdate
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
+    // 泥土战场：背景压暗衬亮砖（「亮砖暗地」，见 BIOMES 注释）；默认值与 BIOMES.yard 保持一致
+    renderer.setClearColor(0x6a614e, 1);
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0xa09078, 0.0032);
+    scene.fog = new THREE.FogExp2(0x80755e, 0.0032);
 
     const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 220);
     // 俯角沿用最初机位（高 26.5、后移 21）。具体落点由 frameBattlefield 按画布宽高比装下整张地图。
@@ -62,9 +66,9 @@ const Scene3D = (() => {
       side: THREE.BackSide,
       depthWrite: false,
       uniforms: {
-        topColor: { value: new THREE.Color(0xb8c0c6) },
-        midColor: { value: new THREE.Color(0x9a9080) },
-        bottomColor: { value: new THREE.Color(0x7a6a52) },
+        topColor: { value: new THREE.Color(0xa8b2b8) },
+        midColor: { value: new THREE.Color(0x8a8478) },
+        bottomColor: { value: new THREE.Color(0x665a4a) },
       },
       vertexShader: `
         varying vec3 vWorld;
@@ -92,7 +96,7 @@ const Scene3D = (() => {
     scene.add(new THREE.Mesh(skyGeo, skyMat));
 
     // ---- 灯光 ----
-    const hemi = new THREE.HemisphereLight(0xe8e4d8, 0x6a5038, qs.hemi);
+    const hemi = new THREE.HemisphereLight(0xe8e4d8, 0x544430, qs.hemi);
     scene.add(hemi);
     const sun = new THREE.DirectionalLight(0xffffff, qs.sun);
     sun.position.set(16, 28, 8);
@@ -125,14 +129,33 @@ const Scene3D = (() => {
       return s - Math.floor(s);
     }
 
+    // 整数格点哈希按周期预建成查找表：烘焙贴图时每像素要做几十次 hash2（各一次 sin），
+    // 而格点取值只有 period×period 种。查表结果与逐点计算完全一致，省掉绝大部分三角函数（首屏快约 100ms）
+    const latticeTables = new Map();
+    function latticeHash(period) {
+      let t = latticeTables.get(period);
+      if (!t) {
+        t = new Float64Array(period * period);
+        for (let y = 0; y < period; y++)
+          for (let x = 0; x < period; x++) t[y * period + x] = hash2(x, y);
+        latticeTables.set(period, t);
+      }
+      return t;
+    }
+
     /** 周期噪声，保证贴图左右/上下无缝，地面可以重复铺 */
     function vnoise(x, y, period) {
       const x0 = Math.floor(x), y0 = Math.floor(y);
       const fx = x - x0, fy = y - y0;
       const ux = fx * fx * (3 - 2 * fx);
       const uy = fy * fy * (3 - 2 * fy);
-      const h = (ix, iy) => hash2(((ix % period) + period) % period, ((iy % period) + period) % period);
-      const a = h(x0, y0), b = h(x0 + 1, y0), c = h(x0, y0 + 1), d = h(x0 + 1, y0 + 1);
+      const p = period;
+      const ix0 = ((x0 % p) + p) % p, iy0 = ((y0 % p) + p) % p;
+      const ix1 = ix0 + 1 === p ? 0 : ix0 + 1;
+      const iy1 = iy0 + 1 === p ? 0 : iy0 + 1;
+      const t = latticeHash(p);
+      const a = t[iy0 * p + ix0], b = t[iy0 * p + ix1];
+      const c = t[iy1 * p + ix0], d = t[iy1 * p + ix1];
       return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
     }
 
@@ -273,7 +296,9 @@ const Scene3D = (() => {
     }
     function paintBricks(ctx, s, broken) {
       const { bw, bh, gap } = brickMetrics(s);
-      ctx.fillStyle = broken ? "#3a2c26" : "#4e3c34";
+      // 灰缝压暗 + 砖体走高饱和橙红（经典坦克大战的「亮砖」）：地面改暗调后，
+      // 砖墙靠亮度和饱和度从背景里跳出来，不再是亮沙地上的泥巴块
+      ctx.fillStyle = broken ? "#2c1f1a" : "#3a2a22";
       ctx.fillRect(0, 0, s, s);
       for (let i = 0; i < 220; i++) {
         const mx = hash01(i * 1.7) * s, my = hash01(i * 2.9) * s;
@@ -287,9 +312,9 @@ const Scene3D = (() => {
           const n = hash01(row * 17.1 + col * 9.3);
           const n2 = hash01(row * 3.4 + col * 8.2);
           if (broken && n2 > 0.72) continue;
-          let r = 146 + n * 58, g = 68 + n * 32, b = 44 + n * 18;
+          let r = 178 + n * 62, g = 90 + n * 40, b = 54 + n * 26;
           if (n2 > 0.84) { r *= 0.7; g *= 0.68; b *= 0.66; }
-          else if (n2 < 0.07) { r = 176; g = 154; b = 132; }
+          else if (n2 < 0.07) { r = 200; g = 178; b = 156; }
           const x = col * bw + off + gap * 0.5;
           const y = row * bh + gap * 0.5;
           const w = bw - gap, h = bh - gap;
@@ -561,7 +586,7 @@ const Scene3D = (() => {
     const ground = new THREE.Mesh(
       groundGeo,
       new THREE.MeshLambertMaterial({
-        map: dirtTex, normalMap: dirtNormal, normalScale: nsDirt, color: 0xc4a574,
+        map: dirtTex, normalMap: dirtNormal, normalScale: nsDirt, color: 0x8a744e, // 默认 yard，buildTerrain 时由 applyBiome 覆盖
       })
     );
     ground.rotation.x = -Math.PI / 2;
@@ -575,7 +600,7 @@ const Scene3D = (() => {
     const pad = new THREE.Mesh(
       padGeo,
       new THREE.MeshLambertMaterial({
-        map: dirtTex, normalMap: dirtNormal, normalScale: nsDirt, color: 0x8b6a42,
+        map: dirtTex, normalMap: dirtNormal, normalScale: nsDirt, color: 0x745e3e, // 默认 yard，buildTerrain 时由 applyBiome 覆盖
       })
     );
     pad.rotation.x = -Math.PI / 2;
@@ -708,9 +733,10 @@ const Scene3D = (() => {
     scene.add(terrainRoot);
     const tileSlots = Array.from({ length: H }, () => Array(W).fill(null));
     const waterList = []; // { x, y }
-    const grassByKey = new Map();
+    // 正在被压晃的草格（键 = y * W + x，整数键比 "x,y" 字符串省去拼接与哈希开销）。
+    // 两个 Set 轮换复用，不每帧新建
     let rustledPrev = new Set();
-    const rustleKeys = new Set();
+    let rustleKeys = new Set();
     const MAX_TILES = W * H;
 
     function makeLayer(geo, mat, cast, order, receive) {
@@ -789,6 +815,7 @@ const Scene3D = (() => {
       layer.count = index + 1;
       writePart(rec, 0);
       layer.instanceMatrix.needsUpdate = true;
+      renderer.shadowMap.needsUpdate = true; // 地形增删后才需要重渲阴影贴图
       return rec;
     }
 
@@ -808,6 +835,7 @@ const Scene3D = (() => {
       layer.userData.recs[last] = undefined;
       layer.count = last;
       layer.instanceMatrix.needsUpdate = true;
+      renderer.shadowMap.needsUpdate = true;
     }
 
     function resetLayers() {
@@ -816,7 +844,6 @@ const Scene3D = (() => {
         layerList[i].userData.recs = [];
         layerList[i].instanceMatrix.needsUpdate = true;
       }
-      grassByKey.clear();
       waterList.length = 0;
       rustledPrev.clear();
       rustleKeys.clear();
@@ -827,7 +854,6 @@ const Scene3D = (() => {
 
     function removeSlot(slot) {
       for (let i = 0; i < slot.parts.length; i++) removePart(slot.parts[i]);
-      if (slot.grassKey) grassByKey.delete(slot.grassKey);
       if (slot.water) {
         for (let i = waterList.length - 1; i >= 0; i--) {
           if (waterList[i].x === slot.x && waterList[i].y === slot.y) waterList.splice(i, 1);
@@ -843,7 +869,6 @@ const Scene3D = (() => {
       }
       if (!t) return;
       const parts = [];
-      let grassKey = null;
       let water = false;
       if (t === TILE.BRICK) parts.push(addPart(layers.brick, x, y, 0.25, 0, 0));
       else if (t === TILE.BRICK_HALF) parts.push(addPart(layers.brickHalf, x, y, 0.13, 0, 0));
@@ -860,22 +885,22 @@ const Scene3D = (() => {
         const yaw = hash01(x * 19.1 + y * 7.3) * Math.PI; // 随机朝向只留给立体草丛
         parts.push(addPart(layers.grassTuftA, x, y, 0.42, 0, yaw));
         parts.push(addPart(layers.grassTuftB, x, y, 0.42, 0, yaw + Math.PI * 0.5));
-        grassKey = x + "," + y;
       } else if (t === TILE.ICE) parts.push(addPart(layers.ice, x, y, 0.04, 0, 0));
       else return;
-      const slot = { x, y, t, parts, grassKey, water };
-      tileSlots[y][x] = slot;
-      if (grassKey) grassByKey.set(grassKey, slot);
+      tileSlots[y][x] = { x, y, t, parts, water };
     }
 
+    // 生态配色。对比原则「亮砖暗地」：砖贴图是高饱和橙红（见 paintBricks），
+    // 地面 / 雾 / 背景一律压暗降饱和，砖墙才不会糊进背景；frost 例外——
+    // 冰原是冷白调，和橙红砖是色相反差，保持浅亮。
     const BIOMES = {
-      yard:     { ground: 0xc4a574, pad: 0x8b6a42, fog: 0xa09078, clear: 0x8a7a62, sky: [0xb8c0c6, 0x9a9080, 0x7a6a52], hemi: [0xe8e4d8, 0x6a5038] },
+      yard:     { ground: 0x8a744e, pad: 0x745e3e, fog: 0x80755e, clear: 0x6a614e, sky: [0xa8b2b8, 0x8a8478, 0x665a4a], hemi: [0xe8e4d8, 0x544430] },
       frost:    { ground: 0xc5d7e4, pad: 0x6d8798, fog: 0xd6e6f0, clear: 0xc5d6e2, sky: [0xe8f3fa, 0xc5d6e4, 0xa8becc], hemi: [0xf5fbff, 0x7a98ae] },
-      jungle:   { ground: 0x8eae62, pad: 0x3c5c2c, fog: 0x9aaa78, clear: 0x6e7c56, sky: [0xc6d2ae, 0x8a9870, 0x586848], hemi: [0xe6f2d0, 0x3c5228] },
-      canal:    { ground: 0x9a9684, pad: 0x4e5850, fog: 0x9aa6aa, clear: 0x687074, sky: [0xc6d2d6, 0x9aa8a4, 0x686860], hemi: [0xe2eeea, 0x485850] },
-      fortress: { ground: 0xb0aaa0, pad: 0x5c5854, fog: 0xb2aca2, clear: 0x7a756e, sky: [0xcac8c4, 0xa8a49c, 0x6e6a64], hemi: [0xf2eee6, 0x585048] },
-      swamp:    { ground: 0x84945a, pad: 0x3a4a28, fog: 0x8a9070, clear: 0x4a5040, sky: [0xb8c0a0, 0x7a8468, 0x4a5038], hemi: [0xd8e2c0, 0x384028] },
-      ruins:    { ground: 0xd0aa86, pad: 0x7a5438, fog: 0xc0a890, clear: 0x8a6852, sky: [0xd2c2b2, 0xb09880, 0x7a5848], hemi: [0xf2e2d2, 0x6a4030] },
+      jungle:   { ground: 0x6e8c4c, pad: 0x3c5c2c, fog: 0x7a8860, clear: 0x566444, sky: [0xc6d2ae, 0x8a9870, 0x586848], hemi: [0xe6f2d0, 0x3c5228] },
+      canal:    { ground: 0x767a66, pad: 0x4e5850, fog: 0x7e888a, clear: 0x525a5c, sky: [0xc6d2d6, 0x9aa8a4, 0x686860], hemi: [0xe2eeea, 0x485850] },
+      fortress: { ground: 0x74726a, pad: 0x54524e, fog: 0x8e8a82, clear: 0x5e5c56, sky: [0xcac8c4, 0xa8a49c, 0x6e6a64], hemi: [0xf2eee6, 0x585048] },
+      swamp:    { ground: 0x66744a, pad: 0x3a4a28, fog: 0x6e745a, clear: 0x4a5040, sky: [0xb8c0a0, 0x7a8468, 0x4a5038], hemi: [0xd8e2c0, 0x384028] },
+      ruins:    { ground: 0x8a6c50, pad: 0x66482e, fog: 0x94826e, clear: 0x64503e, sky: [0xd2c2b2, 0xb09880, 0x7a5848], hemi: [0xf2e2d2, 0x6a4030] },
     };
 
     function pickBiome(map) {
@@ -913,9 +938,12 @@ const Scene3D = (() => {
     }
 
     function applyGrassRustle() {
+      if (rustledPrev.size === 0 && rustleKeys.size === 0) return;
       const dirty = [];
       function liftTile(key, lift) {
-        const slot = grassByKey.get(key);
+        const x = key % W, y = (key / W) | 0;
+        const row = tileSlots[y];
+        const slot = row && row[x];
         if (!slot) return;
         for (let i = 0; i < slot.parts.length; i++) {
           const rec = slot.parts[i];
@@ -924,15 +952,17 @@ const Scene3D = (() => {
         }
       }
       for (const key of rustledPrev) {
-        if (!rustleKeys.has(key)) liftTile(key, 0);
+        if (!rustleKeys.has(key)) liftTile(key, 0); // 不再被压：落回原位
       }
       for (const key of rustleKeys) {
-        const comma = key.indexOf(",");
-        const x = +key.slice(0, comma), y = +key.slice(comma + 1);
+        const x = key % W, y = (key / W) | 0;
         liftTile(key, 0.045 * Math.sin(animT * 7 + x * 1.3 + y * 0.7));
       }
       for (let i = 0; i < dirty.length; i++) dirty[i].instanceMatrix.needsUpdate = true;
-      rustledPrev = new Set(rustleKeys);
+      // 轮换复用两个 Set，避免每帧 new Set
+      const swapped = rustledPrev;
+      rustledPrev = rustleKeys;
+      rustleKeys = swapped;
       rustleKeys.clear();
     }
 
@@ -993,33 +1023,105 @@ const Scene3D = (() => {
     const activeTankKeys = new Set();
     const activePuKeys = new Set();
 
-    let pendingTanks = [];
-    let pendingBullets = [];
-    let pendingPowerups = [];
+    const pendingTanks = [];
+    const pendingBullets = [];
+    const pendingPowerups = [];
     let pendingEagle = null;
     let pendingGrass = [];
     let respawnHints = [];
+    const NO_ENTITIES = [];
 
     function queueTank(ent, opt) { pendingTanks.push({ ent, opt }); }
 
     function beginEntityPass() {
-      pendingTanks = [];
-      pendingBullets = [];
-      pendingPowerups = [];
+      pendingTanks.length = 0;
+      pendingBullets.length = 0;
+      pendingPowerups.length = 0;
       pendingEagle = null;
-      pendingGrass = [];
-      respawnHints = [];
+      pendingGrass = NO_ENTITIES;
+      respawnHints.length = 0;
       activeTankKeys.clear();
       activePuKeys.clear();
     }
 
-    const grassSet = new Set();
+    // 草丛格位图：game 每帧传入同一个 grass 数组（关卡内不再变动），
+    // 只在数组引用 / 长度变化时重建；原先每帧要为每块草拼 "x,y" 字符串再塞进 Set
+    let grassMask = null;
+    let grassSrc = null;
+    let grassSrcLen = -1;
+    function syncGrassMask(list) {
+      if (!grassMask) grassMask = new Uint8Array(W * H);
+      if (list === grassSrc && list.length === grassSrcLen) return;
+      grassSrc = list;
+      grassSrcLen = list.length;
+      grassMask.fill(0);
+      for (let i = 0; i < list.length; i++) {
+        const g = list[i];
+        if (g.x >= 0 && g.x < W && g.y >= 0 && g.y < H) grassMask[g.y * W + g.x] = 1;
+      }
+    }
+    function inGrass(gx, gy) {
+      return gx >= 0 && gx < W && gy >= 0 && gy < H && grassMask[gy * W + gx] === 1;
+    }
+
+    // 本帧没排队的模型：隐藏而不是销毁，但隐藏数有上限——
+    // 全部销毁会让材质引用计数归零、着色器程序被删（Three 的 releaseProgram），下一关开局重新编译卡一下；
+    // 只隐藏不销毁则模型 / 血条 DOM 随关数无限累积。折中：留少量隐藏模型保着色器热缓存，多余的释放
+    const HIDDEN_TANK_CAP = 6;
+    const HIDDEN_PU_CAP = 4;
+    const hiddenTankKeys = [];
+    const hiddenPuKeys = [];
+
+    /** 释放模型自有材质（几何体可能与模板共享，由调用方决定是否释放） */
+    function disposeMaterials(obj) {
+      obj.traverse((o) => {
+        if (!(o.isMesh || o.isSprite) || !o.material || o.material.userData.shared) return;
+        if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
+        else o.material.dispose();
+      });
+    }
+    function disposeGeometries(obj) {
+      obj.traverse((o) => { if (o.isMesh && o.geometry) o.geometry.dispose(); });
+    }
+
+    function sweepInactive() {
+      tankPool.forEach((mesh, key) => {
+        if (activeTankKeys.has(key)) return;
+        mesh.visible = false;
+        hud.hideBar(key);
+        if (hiddenTankKeys.indexOf(key) < 0) hiddenTankKeys.push(key);
+      });
+      while (hiddenTankKeys.length > HIDDEN_TANK_CAP) {
+        const key = hiddenTankKeys.shift();
+        if (activeTankKeys.has(key)) continue; // 又被用上了，下次隐藏时再入队
+        const mesh = tankPool.get(key);
+        if (mesh) {
+          entityRoot.remove(mesh);
+          disposeMaterials(mesh); // 几何体与模板共享，不释放
+          tankPool.delete(key);
+          hud.removeBar(key);
+        }
+      }
+      powerupPool.forEach((m, key) => {
+        if (activePuKeys.has(key)) return;
+        m.visible = false;
+        if (hiddenPuKeys.indexOf(key) < 0) hiddenPuKeys.push(key);
+      });
+      while (hiddenPuKeys.length > HIDDEN_PU_CAP) {
+        const key = hiddenPuKeys.shift();
+        if (activePuKeys.has(key)) continue;
+        const m = powerupPool.get(key);
+        if (m) {
+          entityRoot.remove(m);
+          disposeMaterials(m);   // 图标贴图是缓存共享的，Material.dispose 不会释放贴图
+          disposeGeometries(m);  // 环形底座几何是每个道具自有的
+          powerupPool.delete(key);
+        }
+      }
+    }
 
     function flushEntities() {
-      grassSet.clear();
-      for (let g = 0; g < pendingGrass.length; g++) {
-        grassSet.add(pendingGrass[g].x + "," + pendingGrass[g].y);
-      }
+      syncGrassMask(pendingGrass);
       for (let i = 0; i < pendingTanks.length; i++) {
         const ent = pendingTanks[i].ent;
         const opt = pendingTanks[i].opt || {};
@@ -1030,9 +1132,9 @@ const Scene3D = (() => {
         const gx = Math.floor(ent.cx + size / 2);
         const gy = Math.floor(ent.cy + size / 2);
         // 草丛隐蔽：敌军（不含 Boss）藏进草里，受击时闪一下暴露位置；草叶跟着晃
-        const inBush = grassSet.has(gx + "," + gy);
+        const inBush = inGrass(gx, gy);
         const hiddenBush = inBush && ent.kind !== "boss" && ent.isEnemy && ent.isEnemy() && !opt.flash;
-        if (inBush && hiddenBush) rustleKeys.add(gx + "," + gy);
+        if (inBush && hiddenBush) rustleKeys.add(gy * W + gx);
         // 出生闪烁：约每 5 帧切换一次可见，对齐经典出场
         const blinkOn = ((animT * 12) | 0) % 2 === 0;
         mesh.visible = hiddenBush ? false : (!opt.spawn || blinkOn);
@@ -1040,6 +1142,28 @@ const Scene3D = (() => {
         mesh.position.set(ent.cx + size / 2, 0, ent.cy + size / 2);
         mesh.rotation.y = Tanks3D.yawFromDir(ent.dir);
         if (ent.moving) mesh.position.y = Math.sin(ent.frame * 0.8) * 0.02;
+
+        // 火力等级样式：车体缩放随 star 等级增长（L0 最小，L3 = 满级现状），炮塔识别环逐级变色
+        if (opt.level != null && mesh.userData.baseScale != null) {
+          const tbl = CFG.TANK_LEVEL_SCALES || [0.72, 0.82, 0.92, 1];
+          const lv = Math.max(0, Math.min(tbl.length - 1, opt.level | 0));
+          if (mesh.userData._lv !== lv) {
+            mesh.userData._lv = lv;
+            mesh.scale.setScalar(mesh.userData.baseScale * tbl[lv]);
+          }
+          const halo = mesh.userData.levelHalo;
+          if (halo && mesh.userData._lvHalo !== lv) {
+            mesh.userData._lvHalo = lv;
+            const c = [null, 0x9be564, 0xffb347, 0xffd23f][lv]; // L0 保留本色，L1 绿 → L2 橙 → L3 金
+            if (c) {
+              halo.color.setHex(c);
+              if (halo.emissive) {
+                halo.emissive.setHex(c);
+                halo.emissiveIntensity = 0.85 + lv * 0.2;
+              }
+            }
+          }
+        }
 
         // 道具携带者：车身在原色与红色之间闪，只在相位变化时改材质
         const carrierPhase = opt.carrier ? (blinkOn ? 1 : 0) : -1;
@@ -1106,12 +1230,7 @@ const Scene3D = (() => {
         }
       }
 
-      tankPool.forEach((mesh, key) => {
-        if (!activeTankKeys.has(key)) {
-          mesh.visible = false;
-          hud.hideBar(key);
-        }
-      });
+      sweepInactive();
 
       while (bulletPool.length < pendingBullets.length) {
         const m = Tanks3D.makeBulletMesh(1);
@@ -1125,6 +1244,8 @@ const Scene3D = (() => {
         const wantPower = b.power >= 2 ? 2 : 1;
         if (m.userData.power !== wantPower) {
           entityRoot.remove(m);
+          // 顶点缓冲要显式释放；材质与同款子弹共享着色器程序，留给 GC 即可，避免引用计数归零触发重编译
+          disposeGeometries(m);
           const neu = Tanks3D.makeBulletMesh(wantPower);
           entityRoot.add(neu);
           bulletPool[i] = neu;
@@ -1155,12 +1276,9 @@ const Scene3D = (() => {
         m.position.set(pu.cx + 0.5, bob, pu.cy + 0.5);
         m.rotation.y += 0.05;
       }
-      powerupPool.forEach((m, key) => {
-        if (!activePuKeys.has(key)) m.visible = false;
-      });
 
       if (pendingEagle) {
-        // 重开/下一关老鹰复活时，重建模型（死亡时材质被直接换成灰色，无法还原）
+        // 重开/下一关老鹰复活时，重建模型（阵亡时材质被换成焦黑并倾倒垂翅，无法还原）
         if (!pendingEagle.dead && eagleDead && eagleMesh) {
           entityRoot.remove(eagleMesh);
           eagleMesh.traverse((o) => {
@@ -1278,13 +1396,28 @@ const Scene3D = (() => {
     resize();
     window.addEventListener("resize", resize);
 
+    // 画布 CSS 默认透明（canvas.webgl-board），首帧真正渲染完才加 ready 淡入：
+    // 场景构建 / 着色器编译期间先露出战场底色，避免先黑一下再突然出现场景
+    let shown = false;
+    function markShown() {
+      if (shown) return;
+      shown = true;
+      if (canvas.classList && canvas.classList.add) canvas.classList.add("ready");
+    }
+
+    // 遮罩态隔帧渲染：game 在全屏遮罩盖住战场时传 lowRate=true，3D 场景与 DOM 血条每两帧才刷新一次
+    // （模糊后看不出 30fps，省一半着色器渲染与 backdrop-filter 重模糊）；实体同步照常每帧跑
+    let frameLowRate = false;
+    const NO_SHAKE = { x: 0, y: 0 };
+
     const RenderAPI = {
       T: 1,
       get ctx() { return null; },
       init() { resize(); },
       clear() {},
-      beginFrame(off) {
-        shakeOff = off || { x: 0, y: 0 };
+      beginFrame(off, lowRate) {
+        shakeOff = off || NO_SHAKE;
+        frameLowRate = !!lowRate;
         beginEntityPass();
       },
       endFrame() {
@@ -1296,6 +1429,7 @@ const Scene3D = (() => {
           waterTex.offset.x = (animT * 0.012) % 1;
           waterTex.offset.y = (animT * 0.007) % 1;
         }
+        if (frameLowRate && shown) return; // 首帧必须渲，画布要靠它淡入
         camera.position.set(
           camHome.x + shakeOff.x * 8,
           camHome.y,
@@ -1304,6 +1438,7 @@ const Scene3D = (() => {
         camera.lookAt(lookHome.x + shakeOff.x * 2, lookHome.y, lookHome.z + shakeOff.y * 2);
         renderer.render(scene, camera);
         hud.render(camera, FX.getTexts(), respawnHints);
+        markShown();
       },
       buildTerrain,
       updateTile,
@@ -1324,22 +1459,25 @@ const Scene3D = (() => {
         }, opt || {});
       },
       drawBullet(b) { pendingBullets.push(b); },
-      drawGrass(g) { pendingGrass = g || []; },
+      drawGrass(g) { pendingGrass = g || NO_ENTITIES; },
       drawEagle(cx, cy, dead) { pendingEagle = { cx, cy, dead }; },
       drawPowerup(kind, cx, cy) { pendingPowerups.push({ kind, cx, cy }); },
-      drawMenuBg() {
+      drawMenuBg(t, lowRate) {
         beginEntityPass();
-        const t = Date.now() * 0.00012;
+        sweepInactive(); // 回菜单：上一局的坦克 / 道具收进隐藏缓存，超出上限的释放
+        if (lowRate && shown) return;
+        const tm = Date.now() * 0.00012;
         camera.position.set(
-          CENTER.x + Math.sin(t) * 10,
-          20 + Math.sin(t * 0.7) * 1.5,
-          CENTER.z + 16 + Math.cos(t) * 5
+          CENTER.x + Math.sin(tm) * 10,
+          20 + Math.sin(tm * 0.7) * 1.5,
+          CENTER.z + 16 + Math.cos(tm) * 5
         );
         camera.lookAt(CENTER.x, 0.5, CENTER.z);
         renderer.render(scene, camera);
-        hud.render(camera, [], []);
+        hud.render(camera, NO_ENTITIES, NO_ENTITIES);
+        markShown();
       },
-      setRespawnHints(list) { respawnHints = list || []; },
+      setRespawnHints(list) { respawnHints = list || NO_ENTITIES; },
     };
 
     window.FX = FX;

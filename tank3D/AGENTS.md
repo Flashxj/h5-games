@@ -28,7 +28,7 @@ tank3D/
     ├── gamepad.js      # 手柄
     ├── game.js         # 主逻辑（1700+ 行）：状态机 / AI / BOSS / 扣血→掉命
     ├── scene.js        # Three 场景 / 地形 / Render API（900+ 行）→ window.Render / window.FX
-    ├── tanks3d.js      # 程序化坦克模型（Tanks3D）
+    ├── tanks3d.js      # 程序化坦克模型（Tanks3D）+ 基地老鹰纪念碑（全 3D 零件按材质合批）
     ├── effects3d.js    # 3D 粒子 / 震屏（Effects3D）
     ├── hud3d.js        # 投影头顶血条
     └── main.js         # 启动入口 boot()
@@ -56,8 +56,9 @@ tank3D/
 
 与 `tank/` 同构：menu / stagesel / intro / play / paused / clear / over，另有 ending 结局字幕。扩展点：
 - **玩家多格 HP**（标准 3 / 困难 2，`CFG.PLAYER_MAX_HP`）+ 命数；头顶血条 + **地图左右对称 HUD**（左 P1 / 右 P2）；敌情叠在地图右上角；**扣血 → 掉命**分离
+- **火力等级样式**：吃火力道具（star）车体外观随等级缩放变化（`CFG.TANK_LEVEL_SCALES`，L0 最小 → L3 满级现状），炮塔识别环 L1 绿 / L2 橙 / L3 金；子弹命中盒与炮口偏移同步缩放（死亡后等级归零、车体复位）
 - **冰面滑行**：冰格上松手仍惯性滑动，撞墙或离冰停止
-- 11 种道具（火力/护盾/清场/冻结/钢墙/加命/疾行/维修/电磁/破障/连射）；关前商店用累计得分购买入背包（最多 3 格），战斗中 **F / 0 / 手柄 LB** FIFO 使用；掉落道具仍为朝向镜头的图标徽章
+- 12 种道具（火力/护盾/清场/冻结/钢墙/加命/疾行/维修/电磁/破障/连射/轮船）；轮船为永久渡水（玩家可通行水格），阵亡即失效；关前商店用累计得分购买入背包（最多 2 格），战斗中 **F / 0 / 手柄 LB** FIFO 使用；掉落道具仍为朝向镜头的图标徽章
 - 状态机含 **shop**（`startStage` → shop → intro → play）
 - 36 手工关卡 + 主菜单无尽（通关后解锁，通关后播结局字幕）；第 4/8/12/16/20/24/28/32/36 关 BOSS（冲撞/召唤/弹幕轮换）
 - 画质固定、不提供档位：256 烘焙贴图 + 法线，地形与粒子实例化，软阴影 1024，像素比封顶 1.5
@@ -89,4 +90,15 @@ smoke-test 覆盖配置、地图、无尽连通性、完整流程、BOSS、手�
 - 与 `tank/` 保持玩法同构，改动可对照 2D 版；但**不要**反向修改 `tank/`
 - 地形/砖钢变化务必走 `Render.updateTile`，避免整层重建
 - 坐标换算遵循上方约定，方向 0 = −Z
-- 保持 `file://` 直开：Three 用本地 IIFE，不引入 CDN / ES Module
+- **遮罩层卡片不得超出战场**：`.board-wrap` 是 `overflow:hidden`，`.overlay` 内的卡片高度上限要取战场高度（如商店 `max-height: calc(100% - 24px)`）而不是 `vh`，否则会被裁掉或出内部滚动条并连锁拖动页面；需要滚动的卡片加 `overscroll-behavior: contain`。页面在小屏可能比视口高（战场 + 顶栏刚好一屏），所以 `openShop` / `beginIntro` / `backToMenu` 会调 `resetPageScroll()` 把页面拉回顶部（支持时用平滑滚动，开战不猛跳）
+- **同屏文字不重复**：标题屏整条隐藏顶栏（`body.menu-open`，**初始 class 写在 index.html 的 `<body>` 上**，首屏就隐藏；`hideAllExcept("ov-menu")` 随状态再打/摘），logo / 难度 / 最远进度只在菜单卡显示一次；进游戏后顶栏是唯一来源（`#board-stage-title` 只放关卡名，关号由「关卡」stat 显示；菜单/选关/开场横幅期间文字隐藏）。操作说明只写在底部 `.sys-bar`（手柄 A/Start 在 `#gp-ctl-text`，连接后显示），菜单卡只留自身的导航提示；不要新增页脚
+- **状态切换不闪**：画布默认 `opacity:0`，scene.js 首帧渲染后才加 `ready` 淡入（不先黑一下）；顶栏里随状态出现的文字要常驻占位（`.top-stage-title` 的 `min-height`），只切 `visibility` 不切 `display`，否则整页会被往下推。遮罩统一走 `hideAllExcept(id, fadeMs)`：遮罩→遮罩（菜单→商店、过关→商店、选关→菜单）给新遮罩加 `no-fade` 跳过 `fadeIn`（底色/虚化本就相同，从全透明淡入会先露出清晰战场再变暗）；开场横幅自带 `thinIn` 从商店底色过渡；回到战斗（横幅结束、继续游戏）传 `fadeMs` 走 `.overlay.leaving` 淡出，淡完才 `hidden`，时长与 `CFG.OVERLAY_FADE_MS` 一致
+- **场景配色遵循「亮砖暗地」**：砖贴图（scene.js `paintBricks`）是高饱和橙红，地面 / 雾 / 背景按生态压暗降饱和（`BIOMES` 表），砖墙才能从背景里跳出来；调战场颜色时两边要一起看，不要把地面调回亮黄土（砖会糊进背景）。frost 冰原是冷白调、靠色相反差，保持浅亮
+- **性能约定**（改动时保持，详见各处注释）：
+  - 阴影贴图 `renderer.shadowMap.autoUpdate = false`，只有砖 / 钢地形层投影，地形增删走 `addPart / removePart` 自动置 `needsUpdate`；**新增会投影或移动的物体必须同步置 `renderer.shadowMap.needsUpdate`**（或改回 autoUpdate），否则阴影不更新
+  - 被全屏遮罩盖住的状态（game.js `LOW_RATE_STATES`：menu / stagesel / shop / paused / clear / over / ending）3D 场景与 DOM 血条隔帧渲染（`Render.beginFrame(off, lowRate)` / `drawMenuBg(t, lowRate)`），遮罩下不要放需要 60fps 的 3D 动画
+  - 坦克 / 道具模型本帧没排队只隐藏不销毁，但隐藏数有上限（scene.js `HIDDEN_TANK_CAP` / `HIDDEN_PU_CAP`），超出才释放材质。**不要改成全部销毁**：Three 的 `releaseProgram` 在引用计数归零时会删着色器程序，下一关开局要重新编译卡一下
+  - 逻辑层 `allTanks()` 返回的是复用缓冲，只能立即遍历、不能保存引用，也不要在遍历它时再调 `allTanks()`；子弹对撞用 `_otherBullets` 复用缓冲
+  - 草丛判定走 `grassMask` 位图（按 `drawGrass` 传入数组的引用 / 长度缓存），game 的 `grass` 数组在关卡内不得原地增删；要改请换新数组
+  - 烘焙贴图的整数格点哈希查 `latticeHash` 表（`vnoise`），新加贴图噪声请沿用 `vnoise / fbm`，不要在逐像素循环里直接调 `hash2`
+- 保持 `file://` 直开：Three 用本地 IIFE，不引入 CDN / ES Module；**不引外部字体**（Google Fonts 已移除，`--font-display` / `--font-body` 用系统字体回退）

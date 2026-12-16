@@ -145,13 +145,13 @@ const Game = (() => {
   const KEYMAP_P1 = { up: "KeyW", down: "KeyS", left: "KeyA", right: "KeyD", fire: "Space", item: "KeyF" };
   const KEYMAP_P2 = { up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight", fire: "Enter", item: "Digit0" };
   const SHOP_ORDER = [
-    "heal", "helmet", "boot", "rapid", "star", "timer",
+    "heal", "helmet", "boot", "ship", "rapid", "star", "timer",
     "wall", "emp", "drill", "bomb", "life",
   ];
   const PU_SHORT = {
     star: "火力", helmet: "护盾", bomb: "清场", timer: "冻结",
     wall: "钢墙", life: "加命", boot: "疾行", heal: "维修",
-    emp: "电磁", drill: "破障", rapid: "连射",
+    emp: "电磁", drill: "破障", rapid: "连射", ship: "轮船",
   };
 
   // 手柄槽位映射：
@@ -160,7 +160,7 @@ const Game = (() => {
   // 双人仅一只手柄：① → P2（P1 留给键盘，避免挤占）
   function padSlotOf(playerIdx) {
     if (mode !== 2) return 0;
-    const n = GamepadInput.status().count;
+    const n = GamepadInput.count(); // 无对象分配（双人时每 tick 每名玩家都会调用）
     if (n >= 2) return playerIdx;
     return playerIdx === 1 ? 0 : -1;
   }
@@ -248,6 +248,7 @@ const Game = (() => {
         p.level = 0;
         p.boostTimer = 0;
         p.rapidTimer = 0;
+        p.ship = false;
         p.maxHp = playerMaxHp();
         p.hp = p.maxHp;
       }
@@ -302,17 +303,23 @@ const Game = (() => {
     hideAllExcept("ov-shop");
     refreshShopUi();
     syncHud();
+    resetPageScroll();
   }
 
   function beginIntro() {
     state = "intro";
     AudioSys.startBgm("battle");
     hideAllExcept("ov-intro");
+    resetPageScroll();
     if (introTimer) clearTimeout(introTimer);
     introTimer = setTimeout(() => {
       introTimer = 0;
-      if (state === "intro") { state = "play"; hideAllExcept(null); syncHud(); }
-    }, 1500);
+      if (state !== "intro") return;
+      state = "play";
+      syncHud();
+      // 横幅淡出而不是瞬间消失：战场由虚化渐变到清晰，淡完由 hideAllExcept 真正隐藏
+      hideAllExcept(null, CFG.OVERLAY_FADE_MS);
+    }, CFG.INTRO_HOLD_MS);
     syncHud();
   }
 
@@ -349,8 +356,27 @@ const Game = (() => {
     if (!buyShopItem(playerIdx, kind)) AudioSys.steel();
   }
 
+  // 商店网格列数：单人 6×2、双人 4×3；窄屏统一 4 列保证触控目标够大。
+  // CSS 只作兜底，实际列数由 buildShopPanel 写入内联样式，这里用同一换算移动光标。
+  function shopCols() {
+    if (mode === 2) return 4;
+    const narrow = typeof window.innerWidth === "number" && window.innerWidth < 720;
+    return narrow ? 4 : 6;
+  }
+
+  // 页面若被滚轮连锁 / 小屏拖到下方，打开商店与开战时把页面拉回顶部，
+  // 保证战场（含顶栏）完整可见，不必再手动上拉。
+  // 支持平滑滚动的浏览器用滑动而不是瞬跳（开战时页面猛地一跳也像在闪）
+  function resetPageScroll() {
+    if (typeof window.scrollTo !== "function") return;
+    const de = document.documentElement;
+    const smooth = !!(de && de.style && "scrollBehavior" in de.style);
+    if (smooth) window.scrollTo({ top: 0, left: 0, behavior: "smooth" });
+    else window.scrollTo(0, 0);
+  }
+
   function moveShopSel(playerIdx, delta, vertical) {
-    const cols = 3;
+    const cols = shopCols();
     const max = SHOP_ORDER.length - 1;
     let s = shopSel[playerIdx] || 0;
     if (vertical) s = Math.max(0, Math.min(max, s + delta * cols));
@@ -383,6 +409,7 @@ const Game = (() => {
 
     const grid = document.createElement("div");
     grid.className = "shop-grid";
+    grid.style.gridTemplateColumns = "repeat(" + shopCols() + ", 1fr)";
     const full = bagLen >= (CFG.BAG_SLOTS || 3);
     const sel = shopSel[playerIdx] || 0;
     for (let i = 0; i < SHOP_ORDER.length; i++) {
@@ -458,11 +485,54 @@ const Game = (() => {
     p.shield = CFG.SHIELD_TIME;
   }
 
-  function hideAllExcept(id) {
-    for (const ov of ["ov-menu", "ov-stages", "ov-shop", "ov-intro", "ov-pause", "ov-clear", "ov-over", "ov-ending"]) {
+  // 标题屏（主菜单打开）时给 body 打标：顶栏的 logo / 难度 / 最远进度在菜单卡里都有，
+  // CSS 据此整条隐藏顶栏，避免同屏重复；离开菜单即恢复
+  function setMenuOpen(on) {
+    if (document.body && document.body.classList) document.body.classList.toggle("menu-open", on);
+  }
+
+  // ---- 遮罩层切换（切换时底色 / 虚化保持连续，不闪）----
+  const OVERLAYS = ["ov-menu", "ov-stages", "ov-shop", "ov-intro", "ov-pause", "ov-clear", "ov-over", "ov-ending"];
+  const fadeTimers = {};
+  function cancelFade(ov) {
+    if (fadeTimers[ov]) { clearTimeout(fadeTimers[ov]); delete fadeTimers[ov]; }
+  }
+  // 遮罩退场：加 leaving（CSS 淡出，且不拦截触控），ms 毫秒后再真正 hidden。
+  // 用于开场横幅结束 / 继续游戏：战场从虚化渐变到清晰，而不是瞬间 display:none 闪一下
+  function fadeOutOverlay(ov, ms) {
+    const el = $(ov);
+    if (!el) return;
+    cancelFade(ov);
+    el.classList.add("leaving");
+    fadeTimers[ov] = setTimeout(() => {
+      delete fadeTimers[ov];
+      el.classList.add("hidden");
+      el.classList.remove("leaving");
+    }, ms);
+  }
+  // id 为 null 隐藏全部；fadeMs > 0 且 id 为 null 时，当前显示的遮罩淡出后再隐藏（回到战斗）。
+  // 遮罩 → 遮罩（菜单→商店、过关→商店、选关→菜单…）时新遮罩加 no-fade 不再做 fadeIn：
+  // 两张遮罩底色和虚化相同，从全透明淡入反而会先露出清晰战场再变暗，像闪一下。
+  // 开场横幅例外：它自带 thinIn，底色从商店的深色过渡到浅色
+  function hideAllExcept(id, fadeMs) {
+    const fade = id === null && fadeMs > 0;
+    // 先记录切换前显示着的遮罩（必须在改动之前算，否则结果取决于遍历顺序）
+    const shown = OVERLAYS.filter(ov => {
       const el = $(ov);
-      if (el) el.classList.toggle("hidden", ov !== id);
+      return !!el && !el.classList.contains("hidden");
+    });
+    const fromOverlay = shown.length > 0;
+    for (const ov of OVERLAYS) {
+      const el = $(ov);
+      if (!el) continue;
+      cancelFade(ov);
+      el.classList.remove("leaving");
+      const keep = ov === id || (fade && shown.includes(ov));
+      el.classList.toggle("hidden", !keep);
+      el.classList.toggle("no-fade", ov === id && fromOverlay && ov !== "ov-intro");
     }
+    if (fade) for (const ov of shown) fadeOutOverlay(ov, fadeMs);
+    setMenuOpen(id === "ov-menu");
   }
 
   // ---- 敌人生成 ----
@@ -734,7 +804,8 @@ const Game = (() => {
       for (let x = x0; x <= x1; x++) {
         if (map[y] === undefined || map[y][x] === undefined) return false;
         const t = map[y][x];
-        if (t === 1 || t === 2 || t === 3 || t === 6 || t === 9) return false;
+        if (t === 1 || t === 2 || t === 6 || t === 9) return false;
+        if (t === 3 && !(tank.isPlayer() && tank.ship)) return false; // 轮船：玩家可渡水
       }
     }
     for (const o of allTanks()) {
@@ -747,11 +818,16 @@ const Game = (() => {
     return true;
   }
 
+  // 全部坦克列表。canOccupy（每次移动最多 7 次探测）和 bulletHit（每发子弹每个子步）每 tick 高频调用，
+  // 原先每次 [...enemies] 都新建数组；现在复用同一缓冲——返回值只能立即遍历，不要保存引用
+  const _allTanks = [];
   function allTanks() {
-    const list = [...enemies];
-    for (const p of players) if (p) list.push(p);
-    return list;
+    _allTanks.length = 0;
+    for (let i = 0; i < enemies.length; i++) _allTanks.push(enemies[i]);
+    for (let i = 0; i < players.length; i++) if (players[i]) _allTanks.push(players[i]);
+    return _allTanks;
   }
+  const PLAYER_IDX = [1, 2]; // 复用的下标表，避免每 tick 的 [1, 2] 字面量
 
   function tanksAt(cx, cy) {
     return allTanks().filter(t => t.alive && Math.abs(t.cx - cx) < 1 && Math.abs(t.cy - cy) < 1);
@@ -831,6 +907,14 @@ const Game = (() => {
   }
 
   // ---- 子弹碰撞（Bullet.update 回调）----
+  const _otherBullets = []; // 子弹对撞用的复用缓冲
+  function collectLiveBullets(list, except) {
+    for (let i = 0; i < list.length; i++) {
+      const ob = list[i];
+      if (ob !== except && !ob.dead) _otherBullets.push(ob);
+    }
+  }
+
   function bulletHit(b) {
     if (b.x < 1 || b.y < 1 || b.x > CFG.COLS - 1 || b.y > CFG.ROWS - 1) {
       b.dead = true;
@@ -874,7 +958,9 @@ const Game = (() => {
     for (const t of allTanks()) {
       if (!t.alive || t.spawnFx > 0 || t.dying > 0) continue;
       const s = t.size || 1;
-      if (b.x > t.cx && b.x < t.cx + s && b.y > t.cy && b.y < t.cy + s) {
+      // 火力等级缩碰撞盒：车体视觉随等级增大，低等级目标更小（L3 与原版一致）
+      const inset = t.isPlayer() ? (1 - ((CFG.TANK_LEVEL_SCALES && CFG.TANK_LEVEL_SCALES[t.level]) || 1)) / 2 : 0;
+      if (b.x > t.cx + inset && b.x < t.cx + s - inset && b.y > t.cy + inset && b.y < t.cy + s - inset) {
         if (b.owner === "enemy" && t.isEnemy()) continue;
         if (b.owner === "player" && t.isPlayer()) continue;
         b.dead = true;
@@ -882,11 +968,14 @@ const Game = (() => {
         return;
       }
     }
-    // 子弹对撞
-    const allBullets = [];
-    for (const t of allTanks()) allBullets.push(...t.bullets);
-    for (const ob of allBullets) {
-      if (ob === b || ob.dead) continue;
+    // 子弹对撞：收集其它在飞子弹到复用缓冲（每发子弹每个子步都会走到这里，不能每次新建数组）
+    _otherBullets.length = 0;
+    for (let i = 0; i < enemies.length; i++) collectLiveBullets(enemies[i].bullets, b);
+    for (let i = 0; i < players.length; i++) {
+      if (players[i]) collectLiveBullets(players[i].bullets, b);
+    }
+    for (let i = 0; i < _otherBullets.length; i++) {
+      const ob = _otherBullets[i];
       if (Math.abs(ob.x - b.x) < 0.3 && Math.abs(ob.y - b.y) < 0.3) {
         b.dead = true; ob.dead = true;
         FX.hit(b.x, b.y);
@@ -896,8 +985,9 @@ const Game = (() => {
   }
 
   function ownerIdx(b) {
-    for (const t of allTanks()) {
-      if (t.bullets && t.bullets.includes(b)) {
+    // 只有玩家能记人头，不必扫全部坦克（也避免在 bulletHit 遍历 allTanks() 时重置同一缓冲）
+    for (const t of players) {
+      if (t && t.bullets && t.bullets.includes(b)) {
         if (t.kind === "p1") return 1;
         if (t.kind === "p2") return 2;
       }
@@ -990,6 +1080,7 @@ const Game = (() => {
     p.level = 0;
     p.boostTimer = 0;
     p.rapidTimer = 0;
+    p.ship = false; // 轮船随阵亡失效
     combo = 0;
     const idx = p.kind === "p1" ? 1 : 2;
     if (p.lives > 0) {
@@ -1472,6 +1563,7 @@ const Game = (() => {
     star: "火力提升!", helmet: "能量护盾!", bomb: "全弹引爆!", timer: "敌军冻结!",
     wall: "基地加固!", life: "生命 +1!", boot: "疾行加速!", heal: "装甲修复!",
     emp: "电磁清弹!", drill: "破障开路!", rapid: "连射狂潮!",
+    ship: "两栖渡水!",
   };
 
   function applyPowerupEffect(p, kind) {
@@ -1512,8 +1604,11 @@ const Game = (() => {
           for (const b of boss.bullets) b.dead = true;
           boss.bullets.length = 0;
         }
-        freezeTimer = Math.max(freezeTimer, 180);
+        freezeTimer = Math.max(freezeTimer, 300); // 附带 5 秒短冻结
         AudioSys.bigBoom();
+        break;
+      case "ship":
+        p.ship = true; // 永久渡水，直到阵亡
         break;
       case "drill": {
         const cx0 = Math.floor(p.cx + p.size / 2);
@@ -1640,7 +1735,7 @@ const Game = (() => {
     }
 
     // 玩家复活
-    for (const idx of [1, 2]) {
+    for (const idx of PLAYER_IDX) {
       if (respawnTimers[idx] > 0) {
         respawnTimers[idx]--;
         if (respawnTimers[idx] === 0 && idx <= mode) {
@@ -1728,7 +1823,12 @@ const Game = (() => {
 
     // 道具
     for (const pu of powerups) pu.update();
-    powerups = powerups.filter(pu => !pu.dead);
+    {
+      // 原地剔除过期 / 已拾取的道具，不每 tick filter 新建数组
+      let alive = 0;
+      for (let i = 0; i < powerups.length; i++) if (!powerups[i].dead) powerups[alive++] = powerups[i];
+      powerups.length = alive;
+    }
     for (const p of players) {
       if (!p || !p.alive) continue;
       for (const pu of powerups) {
@@ -1748,7 +1848,15 @@ const Game = (() => {
     // 连击窗口
     if (comboTimer > 0) { comboTimer--; if (comboTimer === 0) combo = 0; }
 
-    enemies = enemies.filter(e => e.alive || e.bullets.length > 0 || e.dying > 0);
+    {
+      // 原地剔除已退场的敌军（阵亡且子弹飞完、死亡演出结束），不每 tick filter 新建数组
+      let alive = 0;
+      for (let i = 0; i < enemies.length; i++) {
+        const e = enemies[i];
+        if (e.alive || e.bullets.length > 0 || e.dying > 0) enemies[alive++] = e;
+      }
+      enemies.length = alive;
+    }
 
     // 过关判定（老鹰被毁时判负，由 killEagle 流程接管）
     if (!eagle.dead && spawnQueue.length === 0 && enemies.length === 0 && bossWarnTimer === 0 && bossDefeated) {
@@ -1759,15 +1867,21 @@ const Game = (() => {
   }
 
   // ---- 绘制（Three.js）----
+  // 被全屏遮罩盖住战场的状态（半透明底 + backdrop-filter 模糊）：3D 场景与 DOM 血条隔帧渲染。
+  // 模糊后 30fps 看不出区别，省一半着色器渲染与合成器的重模糊；战斗与开场横幅仍每帧渲
+  const LOW_RATE_STATES = { menu: 1, stagesel: 1, shop: 1, paused: 1, clear: 1, over: 1, ending: 1 };
+  const NO_HINTS = [];
+  let lowRateTick = 0;
   function draw() {
     if (!window.Render) return;
     Render.clear();
+    const lowRate = !!LOW_RATE_STATES[state] && (lowRateTick++ & 1) === 1;
     if (state === "menu" || state === "stagesel") {
-      Render.drawMenuBg(Date.now());
+      Render.drawMenuBg(Date.now(), lowRate);
       return;
     }
     const off = FX.shakeOffset();
-    Render.beginFrame(off);
+    Render.beginFrame(off, lowRate);
     const t = Date.now();
 
     FX.drawUnder();
@@ -1812,7 +1926,7 @@ const Game = (() => {
 
     if (state === "play" && Render.setRespawnHints) {
       const hints = [];
-      for (const idx of [1, 2]) {
+      for (const idx of PLAYER_IDX) {
         if (respawnTimers[idx] > 0 && idx <= mode) {
           hints.push({
             idx,
@@ -1824,7 +1938,7 @@ const Game = (() => {
       }
       Render.setRespawnHints(hints);
     } else if (Render.setRespawnHints) {
-      Render.setRespawnHints([]);
+      Render.setRespawnHints(NO_HINTS);
     }
 
     Render.drawGrass(grass);
@@ -1859,14 +1973,20 @@ const Game = (() => {
   }
 
   // ---- HUD ----
+  // 各玩家背包槽上次写入的道具：syncHud 每 10 tick 跑一次，道具没变就不要重建槽里的 <img>（图片重解码 + 重排）
+  const bagSlotKind = [[], []];
   function syncHud() {
     $("hud-stage").textContent = state === "menu" ? "-" : stageTitle(stage);
     $("hud-best").textContent = bestTitle();
     $("hud-diff").textContent = diffPreset().label;
     const boardStageTitle = $("board-stage-title");
     if (boardStageTitle) {
-      boardStageTitle.textContent = stageTitle(stage) + " · " + stageMeta(stage).name;
-      boardStageTitle.style.display = state === "play" || state === "paused" ? "block" : "none";
+      // 「第 N 关」已由上方「关卡」stat 显示，这里只补关卡名，不再重复关号。
+      // 菜单 / 选关 / 开场横幅期间隐藏文字（横幅本身有关卡名，避免同屏重复）；
+      // 这一行由 CSS 常驻占位，这里只切 visibility——用 display 切会让开战瞬间顶栏长高、整页下移
+      boardStageTitle.textContent = stageMeta(stage).name;
+      const showTitle = state !== "menu" && state !== "stagesel" && state !== "intro";
+      boardStageTitle.style.visibility = showTitle ? "visible" : "hidden";
     }
     let remain = spawnQueue.length + (boss && boss.alive ? 1 : 0);
     for (let i = 0; i < enemies.length; i++) {
@@ -1881,7 +2001,7 @@ const Game = (() => {
 
     renderEnemyIcons();
 
-    for (const idx of [1, 2]) {
+    for (const idx of PLAYER_IDX) {
       const p = players[idx - 1];
       const active = idx === 1 || mode === 2;
       $(`p${idx}-score`).textContent = p && active ? p.score : "-";
@@ -1905,7 +2025,9 @@ const Game = (() => {
       for (let s = 0; s < (CFG.BAG_SLOTS || 3); s++) {
         const slot = $(`p${idx}-slot-${s}`);
         if (!slot) continue;
-        const kind = p && active && p.bag && p.bag[s];
+        const kind = (p && active && p.bag && p.bag[s]) || "";
+        if (bagSlotKind[idx - 1][s] === kind) continue;
+        bagSlotKind[idx - 1][s] = kind;
         slot.classList.toggle("filled", !!kind);
         if (kind) {
           const url = shopIconURL(kind);
@@ -2049,7 +2171,8 @@ const Game = (() => {
       AudioSys.stopBgm();
       AudioSys.pause();
     } else if (state === "paused") {
-      hideAllExcept(null);
+      // 暂停遮罩淡出（战场由虚化渐变到清晰），期间已是 play、遮罩不拦截触控
+      hideAllExcept(null, CFG.OVERLAY_FADE_MS);
       state = "play";
       // 原版开局军号只播一次，恢复暂停不重播
     }
@@ -2073,6 +2196,7 @@ const Game = (() => {
     refreshEndlessLock();
     AudioSys.stopBgm();
     syncHud();
+    resetPageScroll();
   }
 
   // ---- 触屏 ----
@@ -2201,8 +2325,9 @@ const Game = (() => {
     const row = $("gp-ctl"), text = $("gp-ctl-text");
     if (!row || !text) return;
     row.classList.toggle("hidden", n === 0);
-    const t = n >= 2 ? "已连接 · ①→P1 / ②→P2"
-      : mode === 2 ? "已连接 · ①→P2（键盘打 P1）" : "已连接 · ①→P1";
+    // 手柄操作说明统一放这一行（连接后才显示），菜单里不再重复写一遍
+    const t = n >= 2 ? "A 开火 · Start 暂停 · ①→P1 / ②→P2"
+      : mode === 2 ? "A 开火 · Start 暂停 · ①→P2（键盘打 P1）" : "A 开火 · Start 暂停 · ①→P1";
     if (t !== gpTextCache) { gpTextCache = t; text.textContent = t; }
   }
 
@@ -2353,6 +2478,7 @@ const Game = (() => {
     refreshDiffRow();
     menuSelect(0);
     refreshEndlessLock();
+    setMenuOpen(true);   // 启动即标题屏：先隐藏顶栏（后续由 hideAllExcept 随状态切换）
     syncHud();
     last = Date.now();
     requestAnimationFrame(frame);
@@ -2374,6 +2500,8 @@ const Game = (() => {
       get firedBullet() { return firedBullet; },
       get menuIdx() { return menuIdx; },
       get pauseIdx() { return pauseIdx; },
+      get shopSel() { return shopSel; },
+      shopCols: () => shopCols(),
       get difficulty() { return diffKey; },
       onIce: (t) => onIce(t),
       get flowReady() { return !!flowDist; },

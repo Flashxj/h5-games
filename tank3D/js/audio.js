@@ -88,16 +88,30 @@ const AudioSys = (() => {
     o.stop(t0 + dur + 0.02);
   }
 
+  // 噪声缓冲按时长缓存：原先每次爆炸 / 碎砖都新建一个几万样本的随机 AudioBuffer（0.5s 爆炸 ≈ 100KB），
+  // 同一时长的白噪声听感一致，直接复用；缓存键带采样率以防上下文重建
+  const noiseBufs = new Map();
+  function noiseBuffer(c, dur) {
+    const rate = c.sampleRate;
+    const key = dur + "@" + rate;
+    let buf = noiseBufs.get(key);
+    if (!buf) {
+      const len = Math.floor(rate * dur);
+      buf = c.createBuffer(1, len, rate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+      noiseBufs.set(key, buf);
+    }
+    return buf;
+  }
+
   // 噪声爆发（爆炸/砖块）；可选扫频低通更接近 FC 爆炸
   function noise(dur, vol, cutoff, bus, sweepTo) {
     if (muted) return;
     const c = ac();
     if (!c) return;
     const t0 = c.currentTime;
-    const len = Math.floor(c.sampleRate * dur);
-    const buf = c.createBuffer(1, len, c.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const buf = noiseBuffer(c, dur);
     const src = c.createBufferSource();
     src.buffer = buf;
     const g = c.createGain();

@@ -62,8 +62,11 @@ const Effects3D = (() => {
 
     const dummy = new THREE.Object3D();
     const tmpColor = new THREE.Color();
+    // 粒子颜色在生命周期内不变，实例颜色缓冲只在粒子增删（下标变动）时才需重写；
+    // 位置 / 透明度每帧都变，矩阵与 opacity 仍每帧写
+    let colorDirty = true;
 
-    function writeParticle(index, p) {
+    function writeParticle(index, p, withColor) {
       const a = Math.max(0, p.life / p.max);
       let sx, sy, sz;
       if (p.type === "ring") {
@@ -82,16 +85,20 @@ const Effects3D = (() => {
       dummy.updateMatrix();
       partMesh.setMatrixAt(index, dummy.matrix);
       opacityAttr.setX(index, a);
-      tmpColor.set(p.colorHex);
-      partMesh.setColorAt(index, tmpColor);
+      if (withColor) {
+        tmpColor.set(p.colorHex);
+        partMesh.setColorAt(index, tmpColor);
+      }
     }
 
     function syncParticles() {
       partMesh.count = parts.length;
-      for (let i = 0; i < parts.length; i++) writeParticle(i, parts[i]);
+      const withColor = colorDirty;
+      colorDirty = false;
+      for (let i = 0; i < parts.length; i++) writeParticle(i, parts[i], withColor);
       partMesh.instanceMatrix.needsUpdate = true;
       opacityAttr.needsUpdate = true;
-      if (partMesh.instanceColor) partMesh.instanceColor.needsUpdate = true;
+      if (withColor && partMesh.instanceColor) partMesh.instanceColor.needsUpdate = true;
     }
 
     const rnd = (a, b) => a + Math.random() * (b - a);
@@ -103,6 +110,7 @@ const Effects3D = (() => {
     function setMaxParticles(n) {
       maxParts = Math.max(32, Math.min(PART_CAP, n | 0));
       while (parts.length > maxParts) parts.pop();
+      colorDirty = true;
       syncParticles();
     }
 
@@ -111,6 +119,7 @@ const Effects3D = (() => {
       texts = [];
       shakeT = 0; shakeDur = 0; shakeMag = 0;
       ox = oy = 0;
+      colorDirty = true;
       partMesh.count = 0;
     }
 
@@ -124,6 +133,7 @@ const Effects3D = (() => {
       p.s = Math.max(0.04, size);
       p.y3 = p.y3 != null ? p.y3 : 0.3;
       parts.push(p);
+      colorDirty = true;
     }
 
     function sparks(x, y, n, color, spd) {
@@ -221,7 +231,12 @@ const Effects3D = (() => {
       shakeT = shakeDur;
     }
 
-    function shakeOffset() { return { x: ox, y: oy }; }
+    const shakeVec = { x: 0, y: 0 }; // 每帧复用，Render.beginFrame 只读取不保存
+    function shakeOffset() {
+      shakeVec.x = ox;
+      shakeVec.y = oy;
+      return shakeVec;
+    }
 
     function update() {
       if (shakeT > 0) {
@@ -244,6 +259,7 @@ const Effects3D = (() => {
         if (p.type === "smoke") p.y3 += 0.008;
         parts[alive++] = p;
       }
+      if (alive !== parts.length) colorDirty = true; // 有粒子消亡，后面的下标整体前移
       parts.length = alive;
       syncParticles();
       for (let i = texts.length - 1; i >= 0; i--) {

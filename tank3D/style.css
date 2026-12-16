@@ -15,8 +15,9 @@
   --sand: #c4a574;
   --steel: #a89880;
   --danger: #ff5252;
-  --font-display: "Orbitron", "Noto Sans SC", sans-serif;
-  --font-body: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  /* 零外部资源：不引 Web 字体（Google Fonts 已移除），标题用系统粗体回退，观感由字重与字距撑起 */
+  --font-display: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-body: "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
 }
 
 html { -webkit-text-size-adjust: 100%; }
@@ -64,7 +65,12 @@ body {
   justify-content: space-between;
   padding: 18px 20px 12px;
   z-index: 1;
+  transition: opacity 0.25s ease, visibility 0.25s;
 }
+/* 标题屏：logo / 难度 / 最远进度在主菜单卡里都有，整条顶栏隐藏避免同屏重复；
+   只改可见性不改布局，进游戏时顶栏淡入、战场不跳动。
+   初始 class 写在 index.html 的 <body class="menu-open"> 上，首屏就隐藏，不等脚本 */
+body.menu-open .topbar { opacity: 0; visibility: hidden; }
 
 .logo {
   font-family: var(--font-display);
@@ -99,7 +105,12 @@ body {
   font-variant-numeric: tabular-nums;
   color: var(--gold);
 }
+/* 这一行常驻占位（min-height 撑住一行），game.js 只切文字 visibility：
+   若用 display 切换，开战瞬间顶栏长高 ~16px，整页（含战场）会被往下推一下 */
 .top-stage-title {
+  display: block;
+  min-height: 1.5em;
+  line-height: 1.5;
   max-width: 100%;
   overflow: hidden;
   color: var(--gold);
@@ -154,13 +165,18 @@ main { display: flex; flex-direction: column; align-items: center; padding-botto
   background: linear-gradient(180deg, rgba(255,210,63,0.05), transparent 12%, transparent 96%, rgba(20,12,6,0.18));
 }
 
+/* 画布先透明：场景构建 / 着色器编译期间露出战场底色，而不是先一块黑画布再突然变成场景；
+   首帧渲染完成后 scene.js 加 ready 淡入 */
 canvas.webgl-board {
   display: block;
   width: 100%;
   height: 100%;
   image-rendering: auto;
   touch-action: none;
+  opacity: 0;
+  transition: opacity 0.45s ease;
 }
+canvas.webgl-board.ready { opacity: 1; }
 
 .boot-error {
   position: absolute;
@@ -264,11 +280,14 @@ canvas.webgl-board {
 }
 .bag-slots {
   display: flex;
-  flex-direction: column;
-  gap: 5px;
+  flex-direction: row;      /* 两个道具槽左右排列 */
+  justify-content: center;
+  gap: 6px;
 }
 .bag-slot {
-  height: 26px;
+  width: 36px;              /* 正方形槽位 */
+  height: 36px;
+  flex: 0 0 auto;           /* 不随面板宽度拉伸 */
   border-radius: 6px;
   border: 1px dashed rgba(196, 165, 116, 0.28);
   background: rgba(12, 10, 8, 0.55);
@@ -314,22 +333,30 @@ canvas.webgl-board {
 .sys-bar .actions { margin: 0; }
 
 /* ===== 战前商店 ===== */
-.shop-card {
+/* 卡片上限取战场（遮罩层）高度而非视口：board-wrap 是 overflow:hidden，
+   超出部分会被直接裁掉；原先 88vh 比战场高，卡片内出滚动条，滚到底又连锁拖动页面，
+   开战后页面停在下方看不到战场顶部。现在整体压缩后常规桌面不出滚动条，
+   极矮窗口才兜底内部滚动，且滚动不再连锁到页面。
+   选择器带 .overlay-card 提权：该基础类在文件后面定义，同权重会覆盖这里的内边距。 */
+.overlay-card.shop-card {
   width: min(860px, 96vw);
-  max-height: min(88vh, 780px);
+  max-height: calc(100% - 24px);
+  padding: 18px 24px 16px;
+  gap: 8px;
   overflow: auto;
+  overscroll-behavior: contain;
 }
 .shop-panels {
   display: flex;
   gap: 14px;
-  margin: 6px 0 10px;
+  margin: 2px 0 4px;
 }
 .shop-panels.solo .shop-panel { flex: 1; }
 .shop-panels.duo .shop-panel { flex: 1; min-width: 0; }
 .shop-panel {
   border: 1px solid rgba(196, 165, 116, 0.22);
   border-radius: 10px;
-  padding: 10px;
+  padding: 8px 10px;
   background: rgba(12, 10, 8, 0.55);
 }
 .shop-panel.p1 { border-color: rgba(255, 210, 63, 0.35); }
@@ -337,8 +364,8 @@ canvas.webgl-board {
 .shop-panel-head {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 12px;
-  margin-bottom: 10px;
+  gap: 6px 12px;
+  margin-bottom: 8px;
   font-size: 0.74rem;
   color: var(--dim);
 }
@@ -346,16 +373,18 @@ canvas.webgl-board {
 .shop-panel.p1 .who { color: var(--p1); }
 .shop-panel.p2 .who { color: var(--p2); }
 .shop-panel-head b { color: var(--gold); font-variant-numeric: tabular-nums; }
+/* 列数由 game.js 按人数写入内联样式（单人 6×2 / 双人或窄屏 4×3），
+   键盘光标上下移动按同样的列数换算，保证与视觉一致 */
 .shop-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
 }
 .shop-item {
   appearance: none;
   cursor: pointer;
   text-align: center;
-  padding: 8px 6px 6px;
+  padding: 5px 4px 4px;
   border-radius: 8px;
   border: 1px solid rgba(196, 165, 116, 0.22);
   background: rgba(18, 14, 10, 0.85);
@@ -364,7 +393,7 @@ canvas.webgl-board {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
 }
 .shop-item:hover { border-color: rgba(255, 210, 63, 0.45); }
 .shop-item.selected {
@@ -377,21 +406,21 @@ canvas.webgl-board {
 }
 .shop-item.disabled { opacity: 0.4; cursor: not-allowed; }
 .shop-item .ic {
-  width: 40px;
-  height: 40px;
+  width: 32px;
+  height: 32px;
   image-rendering: auto;
   display: block;
 }
-.shop-item .nm { font-weight: 700; font-size: 0.72rem; }
-.shop-item .pr { font-size: 0.68rem; color: var(--gold); font-variant-numeric: tabular-nums; }
+.shop-item .nm { font-weight: 700; font-size: 0.7rem; }
+.shop-item .pr { font-size: 0.66rem; color: var(--gold); font-variant-numeric: tabular-nums; }
 .shop-bag-row {
   display: flex;
   gap: 6px;
-  margin-top: 10px;
+  margin-top: 8px;
 }
 .shop-bag-slot {
   flex: 1;
-  height: 34px;
+  height: 28px;
   border-radius: 6px;
   border: 1px dashed rgba(196, 165, 116, 0.28);
   background: rgba(8, 8, 10, 0.5);
@@ -401,15 +430,15 @@ canvas.webgl-board {
   font-style: normal;
 }
 .shop-bag-slot.filled { border-style: solid; border-color: rgba(255, 210, 63, 0.4); }
-.shop-bag-slot img { width: 26px; height: 26px; display: block; }
-.bag-slot img { width: 22px; height: 22px; display: block; }
+.shop-bag-slot img { width: 22px; height: 22px; display: block; }
+.bag-slot img { width: 26px; height: 26px; display: block; }
 .shop-hint {
   font-size: 0.68rem;
   color: var(--dim);
-  margin: 4px 0 12px;
+  margin: 0 0 6px;
   letter-spacing: 0.5px;
 }
-#btn-shop-go { width: 100%; }
+#btn-shop-go { width: 100%; padding: 9px; }
 
 .bar.mini-hp {
   height: 6px;
@@ -457,9 +486,26 @@ canvas.webgl-board {
   line-height: 1.5;
   z-index: 10;
   animation: fadeIn 0.28s ease;
+  /* 时长须与 config.js CFG.OVERLAY_FADE_MS 一致：退场淡出由 game.js 淡完再加 hidden */
+  transition: opacity 0.35s ease, backdrop-filter 0.35s ease;
 }
 .overlay.hidden, .hidden { display: none !important; }
-.overlay.thin { background: rgba(12, 10, 6, 0.38); }
+/* 遮罩 → 遮罩切换（菜单→商店、过关→商店、选关→菜单…）：game.js 给新遮罩加 no-fade。
+   两张遮罩底色和虚化相同，再从全透明 fadeIn 反而会先露出清晰战场再变暗，像闪一下 */
+.overlay.no-fade { animation: none; }
+/* 开场横幅紧接商店遮罩出现：不做 fadeIn，底色从商店的深色平滑过渡到浅色，虚化保持不变 */
+.overlay.thin {
+  background: rgba(12, 10, 6, 0.38);
+  animation: thinIn 0.4s ease;
+}
+@keyframes thinIn { from { background-color: rgba(10, 8, 5, 0.78); } }
+/* 遮罩退场（开场横幅结束、继续游戏）：加 leaving 淡出而不是瞬间 display:none，战场从虚化到清晰不闪；
+   淡出期间不拦截触控。backdrop-filter 两端函数列表一致才能插值 */
+.overlay.leaving {
+  opacity: 0;
+  backdrop-filter: blur(0px) saturate(1);
+  pointer-events: none;
+}
 @keyframes fadeIn { from { opacity: 0; } }
 
 .overlay-card {
@@ -1101,27 +1147,12 @@ canvas.webgl-board {
   pointer-events: auto;
 }
 
-/* ===== 页脚 ===== */
-.footer {
-  display: flex;
-  gap: 18px;
-  font-size: 0.64rem;
-  color: var(--dim);
-  padding: 4px 16px 16px;
-  flex-wrap: wrap;
-  justify-content: center;
-  letter-spacing: 1px;
-}
-
 /* ===== 响应式 ===== */
 @media (max-width: 860px) {
   .game-layout { flex-direction: column; align-items: center; }
   .pilot-block, .sys-bar { width: 100%; max-width: 624px; }
-  .bag-slots { flex-direction: row; }
-  .bag-slot { flex: 1; }
   .stage-grid { grid-template-columns: repeat(4, 1fr); }
   .shop-panels { flex-direction: column; }
-  .shop-grid { grid-template-columns: repeat(3, 1fr); }
 }
 
 @media (max-width: 480px) {
@@ -1129,5 +1160,6 @@ canvas.webgl-board {
   .logo { font-size: 1.05rem; }
   .stage-grid { grid-template-columns: repeat(2, 1fr); }
   .menu-card { padding: 22px 26px; }
-  .footer { gap: 8px; }
+  .overlay-card.shop-card { padding: 14px 14px 12px; }
+  .shop-panels { gap: 10px; }
 }
