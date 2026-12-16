@@ -100,7 +100,7 @@ class Tank {
       this.isEnemy() ? "enemy" : "player",
       lv >= 3 || opts.power === 2 ? 2 : 1
     );
-    if (heli) bullet.heli = true; // 渲染层据此抬高弹道（从空中射向地面）
+    if (heli) bullet.heli = true; // 渲染层据此做悬停高度 → 地面弹道的俯冲插值（命中判定仍按 2D 地面坐标）
     this.bullets.push(bullet);
     // 玩家冷却：火力等级 ≥1（速射）缩短；连射匣更短；Boss 弹容更大
     this.cooldown = this.isEnemy() ? (this.kind === "boss" ? 30 : 40 + Math.random() * 40)
@@ -160,6 +160,7 @@ class Bullet {
     this.owner = owner;   // "player" | "enemy"
     this.power = power;   // 1 普通 / 2 穿甲（破钢、双倍伤害）
     this.dead = false;
+    this.dist = 0;        // 已飞行距离（格）：直升机弹道俯冲插值用（渲染层读取，不影响命中判定）
   }
 
   update() {
@@ -172,6 +173,7 @@ class Bullet {
     for (let i = 0; i < steps && !this.dead; i++) {
       this.x += (d.x * v) / steps;
       this.y += (d.y * v) / steps;
+      this.dist += v / steps; // 供渲染层做直升机俯冲弹道插值
       Game.bulletHit(this);
     }
   }

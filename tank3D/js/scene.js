@@ -983,6 +983,11 @@ const Scene3D = (() => {
     // ---- 实体 ----
     const tankPool = new Map();
     const heliPool = new Map();   // 玩家直升机形态模型（按坦克实体键缓存；变身时与坦克模型并存，只隐藏不销毁）
+    const heliAimPool = [];       // 直升机贴地瞄准点池（沿朝向标出真实弹道线；常驻复用，不进 sweepInactive）
+    const heliAimGeo = new THREE.CircleGeometry(0.1, 10);
+    const heliAimMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false });
+    const heliAimCells = [];      // 本帧收集的瞄准格（平铺 gx,gy；复用缓冲，不每帧新建）
+    const heliAimKeys = new Set();// 双人瞄准线重叠格去重（共面的两个点会深度打架）
     const bulletPool = [];
     const powerupPool = new Map();
     let eagleMesh = null;
@@ -1038,6 +1043,61 @@ const Scene3D = (() => {
       return mesh;
     }
 
+    /** 地形顶面高度（贴地标记 / 瞄准点用）：钢 0.64 / 砖 0.5 / 半砖 0.26 / 水面 0.1，其余 0 */
+    function groundTopAt(gx, gy) {
+      const slot = tileSlots[gy] && tileSlots[gy][gx];
+      if (!slot) return 0;
+      if (slot.t === TILE.STEEL) return 0.64;
+      if (slot.t === TILE.BRICK) return 0.5;
+      if (slot.t === TILE.BRICK_HALF) return 0.26;
+      if (slot.t === TILE.WATER) return 0.1;
+      return 0;
+    }
+
+    /**
+     * 直升机贴地瞄准点列：沿朝向逐格推进，止于第一格挡弹地形 / 老鹰 / 战场边界。
+     * 高空机身在斜角相机下有近一格的屏幕视差，「看着机身对齐敌人」时逻辑弹道其实
+     * 偏了一格（子弹 2D 判定按地面坐标）；这条地面点列与子弹判定同格同规则，
+     * 照它瞄准即所见即所得。与子弹对砖 / 钢 / 半砖的挡弹规则保持一致。
+     */
+    function collectHeliAim(ent) {
+      const d = DIRS[ent.dir] || DIRS[0];
+      const size = ent.size || 1;
+      let gx = Math.floor(ent.cx + size / 2), gy = Math.floor(ent.cy + size / 2);
+      for (let i = 0; i < Math.max(W, H); i++) {
+        gx += d.x; gy += d.y;
+        if (gx < 1 || gx > W - 2 || gy < 1 || gy > H - 2) break; // 出界即弹道尽头（边界钢墙兜底）
+        const t = tileSlots[gy][gx] ? tileSlots[gy][gx].t : 0;
+        const key = gy * W + gx;
+        if (!heliAimKeys.has(key)) { heliAimKeys.add(key); heliAimCells.push(gx, gy); }
+        if (t === TILE.BRICK || t === TILE.BRICK_HALF || t === TILE.STEEL) break; // 挡弹墙：终点格
+        if (pendingEagle && !pendingEagle.dead &&
+            gx >= pendingEagle.cx && gx <= pendingEagle.cx + 1 &&
+            gy >= pendingEagle.cy && gy <= pendingEagle.cy + 1) break;             // 老鹰：终点格
+      }
+    }
+
+    function placeHeliAim() {
+      const n = heliAimCells.length >> 1;
+      while (heliAimPool.length < n) {
+        const m = new THREE.Mesh(heliAimGeo, heliAimMat);
+        m.rotation.x = -Math.PI / 2;
+        m.renderOrder = 1;
+        m.visible = false;
+        entityRoot.add(m);
+        heliAimPool.push(m);
+      }
+      for (let i = 0; i < heliAimPool.length; i++) {
+        const m = heliAimPool[i];
+        if (i >= n) { m.visible = false; continue; }
+        m.visible = true;
+        const gx = heliAimCells[i * 2], gy = heliAimCells[i * 2 + 1];
+        m.position.set(gx + 0.5, groundTopAt(gx, gy) + 0.03, gy + 0.5);
+      }
+      heliAimCells.length = 0;
+      heliAimKeys.clear();
+    }
+
     const activeTankKeys = new Set();
     const activePuKeys = new Set();
 
@@ -1060,8 +1120,10 @@ const Scene3D = (() => {
       respawnHints.length = 0;
       activeTankKeys.clear();
       activePuKeys.clear();
-      // 直升机模型不在 sweepInactive 的隐藏/回收流程里（最多 2 个、常驻），每帧先隐藏，flush 时按需显示
+      // 直升机模型不在 sweepInactive 的隐藏/回收流程里（最多 2 个、常驻），每帧先隐藏，flush 时按需显示；
+      // 瞄准点列同策略——菜单态只跑 beginEntityPass 不跑 flush，靠这里收干净防残留
       heliPool.forEach((m) => { m.visible = false; });
+      for (let i = 0; i < heliAimPool.length; i++) heliAimPool[i].visible = false;
     }
 
     // 草丛格位图：game 每帧传入同一个 grass 数组（关卡内不再变动），
@@ -1168,10 +1230,9 @@ const Scene3D = (() => {
           const marker = hm.userData.marker;
           if (marker) {
             const hgx = Math.floor(ent.cx + size / 2), hgy = Math.floor(ent.cy + size / 2);
-            const slot = tileSlots[hgy] && tileSlots[hgy][hgx];
-            const th = slot ? (slot.t === TILE.STEEL ? 0.64 : slot.t === TILE.BRICK ? 0.5 : slot.t === TILE.BRICK_HALF ? 0.26 : 0) : 0;
-            marker.position.y = th + 0.03 - CFG.HELI_HOVER;
+            marker.position.y = groundTopAt(hgx, hgy) + 0.03 - CFG.HELI_HOVER;
           }
+          collectHeliAim(ent); // 顺带收集贴地瞄准点列（视差下真实弹道线）
           hud.syncTankBar(key, hm, ent.maxHp > 0 ? ent.hp / ent.maxHp : 1, "player", CFG.HELI_HOVER + 0.72);
           continue;
         }
@@ -1278,6 +1339,8 @@ const Scene3D = (() => {
 
       sweepInactive();
 
+      placeHeliAim(); // 直升机瞄准点列（在坦克循环里收集完毕；无直升机时全部隐藏）
+
       while (bulletPool.length < pendingBullets.length) {
         const m = Tanks3D.makeBulletMesh(1);
         entityRoot.add(m);
@@ -1298,8 +1361,14 @@ const Scene3D = (() => {
         }
         const bm = bulletPool[i];
         bm.visible = true;
-        // 炮口高度；朝向与坦克同 yaw（局部 −Z 前进）；直升机从空中开火，弹道略高
-        const bh = b.heli ? 0.95 : (wantPower >= 2 ? 0.62 : 0.58);
+        // 炮口高度；朝向与坦克同 yaw（局部 −Z 前进）。
+        // 直升机弹道：从悬停高度在 HELI_DIVE 格内俯冲到地面弹道高度、之后贴地平飞——
+        // 高空平飞有近一格的屏幕视差（看着从敌人头顶掠过、逻辑上偏一格），俯冲后视觉与落点收敛
+        let bh = wantPower >= 2 ? 0.62 : 0.58;
+        if (b.heli) {
+          const t = b.dist != null ? Math.max(0, 1 - b.dist / (CFG.HELI_DIVE || 2.6)) : 1;
+          bh += (CFG.HELI_HOVER - bh) * t * t; // t² 缓动：出膛平飞 → 越飞越陡下坠
+        }
         bm.position.set(b.x, bh, b.y);
         const dir = (b.dir | 0) & 3;
         bm.rotation.y = Tanks3D.yawFromDir(dir);
