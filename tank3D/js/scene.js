@@ -1172,7 +1172,7 @@ const Scene3D = (() => {
             const th = slot ? (slot.t === TILE.STEEL ? 0.64 : slot.t === TILE.BRICK ? 0.5 : slot.t === TILE.BRICK_HALF ? 0.26 : 0) : 0;
             marker.position.y = th + 0.03 - CFG.HELI_HOVER;
           }
-          hud.syncTankBar(key, hm, ent.maxHp > 0 ? ent.hp / ent.maxHp : 1, "player", CFG.HELI_HOVER + 0.55);
+          hud.syncTankBar(key, hm, ent.maxHp > 0 ? ent.hp / ent.maxHp : 1, "player", CFG.HELI_HOVER + 0.72);
           continue;
         }
         const gx = Math.floor(ent.cx + size / 2);

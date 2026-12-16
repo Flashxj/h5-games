@@ -799,54 +799,69 @@ const Tanks3D = (() => {
       color: 0xffffff, transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide,
     });
 
-    // 机身（蛋形，纵向略长）+ 前部座舱玻璃 + 暗色船腹
-    const fuselage = addMesh(tilt, new THREE.SphereGeometry(0.34, 20, 14), bodyMat, 0, 0.02, 0.02);
-    fuselage.scale.set(0.80, 0.60, 1.25);
-    const glass = addMesh(tilt, new THREE.SphereGeometry(0.24, 16, 12), glassMat, 0, 0.08, -0.26);
-    glass.scale.set(0.78, 0.60, 0.95);
-    const belly = addMesh(tilt, new THREE.SphereGeometry(0.30, 16, 10), darkMat, 0, -0.12, 0.04);
-    belly.scale.set(0.74, 0.42, 1.10);
+    // 机身压扁拉长（攻击机轮廓）+ 前部座舱 + 暗色船腹 + 两侧装甲颊
+    const fuselage = addMesh(tilt, new THREE.SphereGeometry(0.34, 20, 14), bodyMat, 0, 0.02, 0.04);
+    fuselage.scale.set(0.84, 0.50, 1.28);
+    const glass = addMesh(tilt, new THREE.SphereGeometry(0.22, 16, 12), glassMat, 0, 0.09, -0.28);
+    glass.scale.set(0.70, 0.48, 0.78);
+    const belly = addMesh(tilt, new THREE.SphereGeometry(0.30, 16, 10), darkMat, 0, -0.10, 0.06);
+    belly.scale.set(0.80, 0.36, 1.20);
+    for (const sx of [-1, 1]) {
+      addMesh(tilt, new THREE.BoxGeometry(0.055, 0.11, 0.46), darkMat, sx * 0.26, 0.03, 0.02);
+    }
+    const eng = addMesh(tilt, new THREE.SphereGeometry(0.13, 12, 8), darkMat, 0, 0.15, 0.18);
+    eng.scale.set(0.9, 0.5, 1.4);
 
-    // 尾梁（向 +Z 收细）+ 垂尾
-    const boom = addMesh(tilt, new THREE.CylinderGeometry(0.045, 0.075, 0.70, 8), darkMat, 0, 0.04, 0.62);
+    // 尾梁（向 +Z 收细）+ 垂尾 + 平尾
+    const boom = addMesh(tilt, new THREE.CylinderGeometry(0.048, 0.078, 0.74, 8), darkMat, 0, 0.05, 0.66);
     boom.rotation.x = Math.PI / 2;
-    addMesh(tilt, new THREE.BoxGeometry(0.035, 0.24, 0.16), accentMat, 0, 0.18, 0.92);
+    addMesh(tilt, new THREE.BoxGeometry(0.04, 0.28, 0.18), accentMat, 0, 0.20, 0.98);
+    addMesh(tilt, new THREE.BoxGeometry(0.46, 0.022, 0.12), accentMat, 0, 0.10, 0.88);
 
     // 尾桨：绕 X 轴旋转（叶片在 YZ 平面）
     const tailRotor = new THREE.Group();
     tailRotor.name = "tailRotor";
-    tailRotor.position.set(0.07, 0.18, 0.98);
+    tailRotor.position.set(0.08, 0.20, 1.02);
     const trHub = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), hubMat);
-    const trBlade = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.30, 0.035), bladeMat);
+    const trBlade = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.32, 0.04), bladeMat);
     tailRotor.add(trHub, trBlade);
     tilt.add(tailRotor);
 
-    // 旋翼轴 + 主旋翼（绕 Y 轴旋转，两叶）+ 半透明扫掠盘
-    addMesh(tilt, new THREE.CylinderGeometry(0.035, 0.045, 0.18, 8), darkMat, 0, 0.30, 0.0);
+    // 旋翼轴 + 四叶主旋翼（绕 Y）+ 半透明扫掠盘 + 桨毂顶灯
+    addMesh(tilt, new THREE.CylinderGeometry(0.04, 0.05, 0.16, 8), darkMat, 0, 0.28, -0.02);
     const rotor = new THREE.Group();
     rotor.name = "rotor";
-    rotor.position.set(0, 0.40, 0.0);
-    const hub = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), hubMat);
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.018, 0.07), bladeMat);
-    rotor.add(hub, blade);
+    rotor.position.set(0, 0.40, -0.02);
+    const hub = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 8), hubMat);
+    const bladeGeo = new THREE.BoxGeometry(1.36, 0.022, 0.09);
+    const blade = new THREE.Mesh(bladeGeo, bladeMat);
+    const blade2 = new THREE.Mesh(bladeGeo, bladeMat);
+    blade2.rotation.y = Math.PI / 2;
+    rotor.add(hub, blade, blade2);
     tilt.add(rotor);
-    const blur = addMesh(tilt, new THREE.CircleGeometry(0.70, 28), blurMat, 0, 0.385, 0.0); // 略低于桨叶，避免深度打架
+    addMesh(tilt, new THREE.SphereGeometry(0.03, 8, 6), redMat, 0, 0.50, -0.02);
+    const blur = addMesh(tilt, new THREE.CircleGeometry(0.70, 28), blurMat, 0, 0.385, -0.02); // 略低于桨叶，避免深度打架
     blur.rotation.x = -Math.PI / 2;
 
-    // 短翼 + 两侧武器吊舱（火箭头朝前 −Z）
-    addMesh(tilt, new THREE.BoxGeometry(0.56, 0.04, 0.16), darkMat, 0, -0.02, 0.0);
+    // 下反短翼 + 翼尖火箭巢（头朝前 −Z）+ 滑橇；机头回转机炮
     for (const sx of [-1, 1]) {
-      const pod = addMesh(tilt, new THREE.CylinderGeometry(0.065, 0.065, 0.40, 8), darkMat, sx * 0.31, -0.07, 0.02);
+      const wing = addMesh(tilt, new THREE.BoxGeometry(0.42, 0.05, 0.22), darkMat, sx * 0.36, -0.01, -0.04);
+      wing.rotation.z = sx * -0.16;
+      const pod = addMesh(tilt, new THREE.CylinderGeometry(0.07, 0.07, 0.46, 8), darkMat, sx * 0.50, -0.09, -0.02);
       pod.rotation.x = Math.PI / 2;
-      const tip = addMesh(tilt, new THREE.ConeGeometry(0.05, 0.12, 6), redMat, sx * 0.31, -0.07, -0.23);
+      const tip = addMesh(tilt, new THREE.ConeGeometry(0.055, 0.13, 6), redMat, sx * 0.50, -0.09, -0.30);
       tip.rotation.x = -Math.PI / 2;
-      // 滑橇 + 前后支柱
-      const skid = addMesh(tilt, new THREE.CylinderGeometry(0.018, 0.018, 0.56, 6), darkMat, sx * 0.22, -0.30, 0.02);
+      const skid = addMesh(tilt, new THREE.CylinderGeometry(0.018, 0.018, 0.62, 6), darkMat, sx * 0.22, -0.30, 0.02);
       skid.rotation.x = Math.PI / 2;
-      addMesh(tilt, new THREE.BoxGeometry(0.03, 0.14, 0.03), darkMat, sx * 0.18, -0.23, 0.14);
-      addMesh(tilt, new THREE.BoxGeometry(0.03, 0.14, 0.03), darkMat, sx * 0.18, -0.23, -0.10);
+      addMesh(tilt, new THREE.BoxGeometry(0.03, 0.14, 0.03), darkMat, sx * 0.18, -0.23, 0.16);
+      addMesh(tilt, new THREE.BoxGeometry(0.03, 0.14, 0.03), darkMat, sx * 0.18, -0.23, -0.12);
     }
+    addMesh(tilt, new THREE.SphereGeometry(0.065, 10, 8), darkMat, 0, -0.13, -0.36);
+    const gun = addMesh(tilt, new THREE.CylinderGeometry(0.022, 0.03, 0.34, 6), darkMat, 0, -0.15, -0.54);
+    gun.rotation.x = Math.PI / 2;
 
+    // 整机放大 15%（滑橇因此更低，悬停高度见 CFG.HELI_HOVER）
+    tilt.scale.setScalar(1.15);
     bakeStaticMeshes(tilt);
     // 模板 userData 只放原始值（Three 的 clone 用 JSON 深拷贝 userData，放 Object3D 会循环引用）；
     // tilt / rotor / tailRotor / marker 由 makeHeliMesh 克隆后按 name 回查

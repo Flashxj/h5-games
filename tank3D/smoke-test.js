@@ -1238,12 +1238,12 @@ if (G) {
     ticks(5);
   }
 
-  // ---- 武装直升机道具：20 秒变身，无视地形飞行，满级穿甲 + 连射，空中无敌 ----
+  // ---- 武装直升机道具：25 秒变身，无视地形飞行，满级穿甲 + 连射，空中无敌 ----
   section("武装直升机");
   {
     const C = win.__exports.CFG;
     check("直升机价格入表 / 破障价格已删", C.SHOP_PRICES.heli === 2500 && C.SHOP_PRICES.drill === undefined);
-    check("直升机参数：20 秒 / 速度同疾行", C.HELI_TIME === 1200 && C.HELI_SPEED_MULT === 1.55);
+    check("直升机参数：25 秒 / 速度同疾行", C.HELI_TIME === 1500 && C.HELI_SPEED_MULT === 1.55);
     // 「商店布局」一节按下了 WASD / 空格 / 方向键却未释放，键盘优先级最高会盖掉本节的输入 —— 先全部松开
     for (const c of ["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown",
                      "ArrowLeft", "ArrowRight", "Space", "Enter", "KeyP", "KeyF"]) up(c);
@@ -1262,7 +1262,7 @@ if (G) {
     p.shield = 99999;        // 测试期间免受流弹干扰（无敌判定单独把护盾清零）
     for (const e of G.debug().enemies) { e.alive = false; e.dying = 0; e.bullets.length = 0; }
     G.debug().useBagItem(0);
-    check("变身生效：20 秒", p.heliT === C.HELI_TIME);
+    check("变身生效：25 秒", p.heliT === C.HELI_TIME);
     check("HUD 显示穿甲 + 直升机倒计时", /穿甲/.test(documentStub.getElementById("p1-weapon").textContent)
       && /🚁/.test(documentStub.getElementById("p1-weapon").textContent));
 
