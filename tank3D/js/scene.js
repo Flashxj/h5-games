@@ -982,6 +982,7 @@ const Scene3D = (() => {
 
     // ---- 实体 ----
     const tankPool = new Map();
+    const heliPool = new Map();   // 玩家直升机形态模型（按坦克实体键缓存；变身时与坦克模型并存，只隐藏不销毁）
     const bulletPool = [];
     const powerupPool = new Map();
     let eagleMesh = null;
@@ -1020,6 +1021,23 @@ const Scene3D = (() => {
       return mesh;
     }
 
+    /** 玩家直升机形态模型：与坦克模型同键（tankKey），玩家阵营只可能是 p1 / p2，模型常驻复用 */
+    function ensureHeli(t) {
+      const key = tankKey(t);
+      let mesh = heliPool.get(key);
+      if (!mesh || mesh.userData.kind !== t.kind) {
+        if (mesh) {
+          entityRoot.remove(mesh);
+          disposeMaterials(mesh);
+          disposeGeometries(mesh);
+        }
+        mesh = Tanks3D.makeHeliMesh(t.kind);
+        entityRoot.add(mesh);
+        heliPool.set(key, mesh);
+      }
+      return mesh;
+    }
+
     const activeTankKeys = new Set();
     const activePuKeys = new Set();
 
@@ -1042,6 +1060,8 @@ const Scene3D = (() => {
       respawnHints.length = 0;
       activeTankKeys.clear();
       activePuKeys.clear();
+      // 直升机模型不在 sweepInactive 的隐藏/回收流程里（最多 2 个、常驻），每帧先隐藏，flush 时按需显示
+      heliPool.forEach((m) => { m.visible = false; });
     }
 
     // 草丛格位图：game 每帧传入同一个 grass 数组（关卡内不再变动），
@@ -1129,6 +1149,32 @@ const Scene3D = (() => {
         const key = tankKey(ent);
         activeTankKeys.add(key);
         const size = ent.size || 1;
+        // 玩家直升机形态：坦克模型只隐藏不销毁（保着色器热缓存），改用旋翼机模型
+        if (opt.heli) {
+          mesh.visible = false;
+          const hm = ensureHeli(ent);
+          const heliBlink = ((animT * 12) | 0) % 2 === 0;
+          let vis = !opt.spawn || heliBlink;
+          if (opt.heliT != null && opt.heliT < CFG.HELI_BLINK) vis = vis && heliBlink; // 到期前 2 秒闪烁提示
+          hm.visible = vis;
+          // 悬停 + 轻微上下浮动；机头朝向与坦克同一 yaw 约定（局部 −Z 前向）
+          hm.position.set(ent.cx + size / 2, CFG.HELI_HOVER + Math.sin(animT * 5) * 0.05, ent.cy + size / 2);
+          hm.rotation.y = Tanks3D.yawFromDir(ent.dir);
+          const tilt = hm.userData.tilt;
+          if (tilt) tilt.rotation.x += ((opt.moving ? -0.16 : 0) - tilt.rotation.x) * 0.15; // 前进时机头前倾
+          if (hm.userData.rotor) hm.userData.rotor.rotation.y += 0.65;
+          if (hm.userData.tailRotor) hm.userData.tailRotor.rotation.x += 1.1;
+          // 贴地标记跟随所压格子的地形高度（砖 0.5 / 半砖 0.26 / 钢 0.64），否则飞越砖钢时标记会陷进方块里
+          const marker = hm.userData.marker;
+          if (marker) {
+            const hgx = Math.floor(ent.cx + size / 2), hgy = Math.floor(ent.cy + size / 2);
+            const slot = tileSlots[hgy] && tileSlots[hgy][hgx];
+            const th = slot ? (slot.t === TILE.STEEL ? 0.64 : slot.t === TILE.BRICK ? 0.5 : slot.t === TILE.BRICK_HALF ? 0.26 : 0) : 0;
+            marker.position.y = th + 0.03 - CFG.HELI_HOVER;
+          }
+          hud.syncTankBar(key, hm, ent.maxHp > 0 ? ent.hp / ent.maxHp : 1, "player", CFG.HELI_HOVER + 0.55);
+          continue;
+        }
         const gx = Math.floor(ent.cx + size / 2);
         const gy = Math.floor(ent.cy + size / 2);
         // 草丛隐蔽：敌军（不含 Boss）藏进草里，受击时闪一下暴露位置；草叶跟着晃
@@ -1252,8 +1298,8 @@ const Scene3D = (() => {
         }
         const bm = bulletPool[i];
         bm.visible = true;
-        // 炮口高度；朝向与坦克同 yaw（局部 −Z 前进）
-        const bh = wantPower >= 2 ? 0.62 : 0.58;
+        // 炮口高度；朝向与坦克同 yaw（局部 −Z 前进）；直升机从空中开火，弹道略高
+        const bh = b.heli ? 0.95 : (wantPower >= 2 ? 0.62 : 0.58);
         bm.position.set(b.x, bh, b.y);
         const dir = (b.dir | 0) & 3;
         bm.rotation.y = Tanks3D.yawFromDir(dir);

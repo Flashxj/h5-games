@@ -43,14 +43,15 @@ const Hud3D = (() => {
 
     // 每帧对每辆坦克调用：display / className / 宽度只在变化时写 DOM，
     // 原先每帧重设 className 会让浏览器重新解析类名并做样式失效
-    function syncTankBar(key, mesh, hpFrac, style) {
+    // worldY 可选：血条挂点高度（默认 Boss 1.8 / 其它 1.05；直升机等悬停模型由调用方传入）
+    function syncTankBar(key, mesh, hpFrac, style, worldY) {
       if (!mesh || hpFrac === undefined || hpFrac < 0) {
         hideBar(key);
         return;
       }
       const rec = ensureBar(key, style);
       rec.mesh = mesh;
-      rec.worldY = style === "boss" ? 1.8 : 1.05;
+      rec.worldY = worldY != null ? worldY : (style === "boss" ? 1.8 : 1.05);
       if (!rec.shown) {
         rec.shown = true;
         rec.root.style.display = "block";

@@ -146,12 +146,12 @@ const Game = (() => {
   const KEYMAP_P2 = { up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight", fire: "Enter", item: "Digit0" };
   const SHOP_ORDER = [
     "heal", "helmet", "boot", "ship", "rapid", "star", "timer",
-    "wall", "emp", "drill", "bomb", "life",
+    "wall", "emp", "heli", "bomb", "life",
   ];
   const PU_SHORT = {
     star: "火力", helmet: "护盾", bomb: "清场", timer: "冻结",
     wall: "钢墙", life: "加命", boot: "疾行", heal: "维修",
-    emp: "电磁", drill: "破障", rapid: "连射", ship: "轮船",
+    emp: "电磁", heli: "直升机", rapid: "连射", ship: "轮船",
   };
 
   // 手柄槽位映射：
@@ -249,6 +249,7 @@ const Game = (() => {
         p.boostTimer = 0;
         p.rapidTimer = 0;
         p.ship = false;
+        p.heliT = 0; // 重开本关：直升机变身不保留
         p.maxHp = playerMaxHp();
         p.hp = p.maxHp;
       }
@@ -483,6 +484,7 @@ const Game = (() => {
     p.maxHp = playerMaxHp();
     p.hp = p.maxHp;
     p.shield = CFG.SHIELD_TIME;
+    p.heliT = 0; // 新关 / 重生都以坦克形态出场
   }
 
   // 标题屏（主菜单打开）时给 body 打标：顶栏的 logo / 难度 / 最远进度在菜单卡里都有，
@@ -697,7 +699,7 @@ const Game = (() => {
         const ok = chargeMove(e, spd);
         if (frameNo % 4 === 0) FX.smoke(e.cx + 1, e.cy + 1, 1, false);
         for (const p of players) {
-          if (!p || !p.alive || p.shield > 0) continue;
+          if (!p || !p.alive || p.shield > 0 || p.heliT > 0) continue; // 空中直升机碾不到
           if (Math.abs(p.cx - e.cx) < 1.4 && Math.abs(p.cy - e.cy) < 1.4) killPlayer(p);
         }
         if (!ok || e.chargeT <= 0) {
@@ -809,7 +811,7 @@ const Game = (() => {
       }
     }
     for (const o of allTanks()) {
-      if (o === tank || !o.alive) continue;
+      if (o === tank || !o.alive || o.heliT > 0) continue; // 飞行中的直升机在空中，不占地面
       const os = o.size || 1;
       const dx = (nx + s / 2) - (o.cx + os / 2);
       const dy = (ny + s / 2) - (o.cy + os / 2);
@@ -830,7 +832,8 @@ const Game = (() => {
   const PLAYER_IDX = [1, 2]; // 复用的下标表，避免每 tick 的 [1, 2] 字面量
 
   function tanksAt(cx, cy) {
-    return allTanks().filter(t => t.alive && Math.abs(t.cx - cx) < 1 && Math.abs(t.cy - cy) < 1);
+    // 飞行中的直升机不算占位：敌人可从其下方出生 / 被召唤
+    return allTanks().filter(t => t.alive && !(t.heliT > 0) && Math.abs(t.cx - cx) < 1 && Math.abs(t.cy - cy) < 1);
   }
 
   function attemptMove(tank, d, speed) {
@@ -906,6 +909,70 @@ const Game = (() => {
     return moved;
   }
 
+  // ---- 武装直升机：空中飞行 ----
+  // 无视一切地形与坦克，只被最外圈钢墙（地图边界）拦住；不做转角磁吸、不受冰面影响
+  function flyMove(t, dir, speed) {
+    const d = DIRS[dir];
+    t.dir = dir;
+    t.moved = false;
+    t.slideDir = -1;
+    const s = t.size || 1;
+    const nx = Math.max(1, Math.min(CFG.COLS - 1 - s, t.cx + d.x * speed));
+    const ny = Math.max(1, Math.min(CFG.ROWS - 1 - s, t.cy + d.y * speed));
+    if (Math.abs(nx - t.cx) > 1e-6 || Math.abs(ny - t.cy) > 1e-6) {
+      t.cx = nx;
+      t.cy = ny;
+      t.moved = true;
+      t.frame++;
+    }
+    return t.moved;
+  }
+
+  // 直升机能否在格 (tx,ty) 落地：复用坦克通行规则（地形 / 轮船渡水 / 不与其他坦克重叠），另排除老鹰基地区
+  function heliCanLand(p, tx, ty) {
+    const s = p.size || 1;
+    if (tx < 1 || ty < 1 || tx + s > CFG.COLS - 1 || ty + s > CFG.ROWS - 1) return false;
+    if (tx < eagle.cx + 2 && tx + s > eagle.cx && ty < eagle.cy + 2 && ty + s > eagle.cy) return false;
+    return canOccupy(p, tx, ty);
+  }
+
+  // 变身结束：若下方不可通行（砖 / 钢 / 水 / 被坦克占据），从中心格 BFS 找最近可落地格原地降落
+  function landHeli(p) {
+    AudioSys.heliLand();
+    const sx = Math.floor(p.cx + (p.size || 1) / 2);
+    const sy = Math.floor(p.cy + (p.size || 1) / 2);
+    let lx = -1, ly = -1;
+    if (heliCanLand(p, sx, sy)) {
+      lx = sx; ly = sy;
+    } else {
+      const W = CFG.COLS, H = CFG.ROWS;
+      const seen = new Uint8Array(W * H);
+      const q = [sx, sy];
+      seen[sy * W + sx] = 1;
+      for (let h = 0; h < q.length && lx < 0; h += 2) {
+        const x = q[h], y = q[h + 1];
+        for (const dv of DIRS) {
+          const nx = x + dv.x, ny = y + dv.y;
+          if (nx < 1 || ny < 1 || nx >= W - 1 || ny >= H - 1) continue;
+          const i = ny * W + nx;
+          if (seen[i]) continue;
+          seen[i] = 1;
+          if (heliCanLand(p, nx, ny)) { lx = nx; ly = ny; break; }
+          q.push(nx, ny);
+        }
+      }
+    }
+    if (lx < 0) { // 兜底：全图无空地（理论不会发生）→ 回出生点
+      lx = p.kind === "p1" ? 8 : 16;
+      ly = 24;
+    }
+    p.cx = lx;
+    p.cy = ly;
+    p.slideDir = -1;
+    FX.ring(lx + 0.5, ly + 0.5, 0.7);
+    FX.text(lx + 0.5, ly, "落地", "#ffd23f", 11);
+  }
+
   // ---- 子弹碰撞（Bullet.update 回调）----
   const _otherBullets = []; // 子弹对撞用的复用缓冲
   function collectLiveBullets(list, except) {
@@ -956,7 +1023,7 @@ const Game = (() => {
       return;
     }
     for (const t of allTanks()) {
-      if (!t.alive || t.spawnFx > 0 || t.dying > 0) continue;
+      if (!t.alive || t.spawnFx > 0 || t.dying > 0 || t.heliT > 0) continue; // 空中直升机：地面弹道打不到
       const s = t.size || 1;
       // 火力等级缩碰撞盒：车体视觉随等级增大，低等级目标更小（L3 与原版一致）
       const inset = t.isPlayer() ? (1 - ((CFG.TANK_LEVEL_SCALES && CFG.TANK_LEVEL_SCALES[t.level]) || 1)) / 2 : 0;
@@ -1081,6 +1148,7 @@ const Game = (() => {
     p.boostTimer = 0;
     p.rapidTimer = 0;
     p.ship = false; // 轮船随阵亡失效
+    p.heliT = 0;    // 直升机随阵亡失效（重生为坦克）
     combo = 0;
     const idx = p.kind === "p1" ? 1 : 2;
     if (p.lives > 0) {
@@ -1562,7 +1630,7 @@ const Game = (() => {
   const PU_NAMES = {
     star: "火力提升!", helmet: "能量护盾!", bomb: "全弹引爆!", timer: "敌军冻结!",
     wall: "基地加固!", life: "生命 +1!", boot: "疾行加速!", heal: "装甲修复!",
-    emp: "电磁清弹!", drill: "破障开路!", rapid: "连射狂潮!",
+    emp: "电磁清弹!", heli: "武装直升机!", rapid: "连射狂潮!",
     ship: "两栖渡水!",
   };
 
@@ -1610,32 +1678,21 @@ const Game = (() => {
       case "ship":
         p.ship = true; // 永久渡水，直到阵亡
         break;
-      case "drill": {
-        const cx0 = Math.floor(p.cx + p.size / 2);
-        const cy0 = Math.floor(p.cy + p.size / 2);
-        for (let dy = -2; dy <= 2; dy++) {
-          for (let dx = -2; dx <= 2; dx++) {
-            const x = cx0 + dx, y = cy0 + dy;
-            if (y < 1 || x < 1 || y >= CFG.ROWS - 1 || x >= CFG.COLS - 1) continue;
-            if (x >= eagle.cx && x < eagle.cx + 2 && y >= eagle.cy && y < eagle.cy + 2) continue;
-            const t = map[y] && map[y][x];
-            if (t === 1 || t === 6) {
-              map[y][x] = 0;
-              Render.updateTile(x, y, 0);
-              FX.debris(x + 0.5, y + 0.5, 2, "#c47848");
-            }
-          }
-        }
-        AudioSys.brick();
+      case "heli":
+        // 变身武装直升机 20 秒：无视地形飞行（速度同疾行）、满级穿甲 + 连射、空中无敌；
+        // 到期若在不可通行格上方，landHeli 自动落到最近空地；重复拾取刷新时长
+        p.heliT = CFG.HELI_TIME;
+        p.slideDir = -1;
+        FX.ring(p.cx + 0.5, p.cy + 0.5, 1.2);
+        AudioSys.heli();
         break;
-      }
       case "rapid":
         p.rapidTimer = Math.max(p.rapidTimer, 420);
         if (p.level < 1) p.level = 1;
         break;
     }
     GamepadInput.rumble(padSlotOf(p.kind === "p1" ? 0 : 1), 120, 0.6, 0.3);
-    if (kind !== "life") AudioSys.powerup();
+    if (kind !== "life" && kind !== "heli") AudioSys.powerup();
     const c = p.center();
     FX.text(c.x, c.y - 0.6, PU_NAMES[kind] || "", "#ffd23f");
   }
@@ -1763,20 +1820,32 @@ const Game = (() => {
         if (dir < 0 && i === 0 && touchDir >= 0) dir = touchDir;
         if (p.boostTimer > 0) p.boostTimer--;
         if (p.rapidTimer > 0) p.rapidTimer--;
-        const pSpeed = CFG.PLAYER_SPEED
-          * (p.level >= 3 ? 1.2 : 1)
-          * (p.boostTimer > 0 ? 1.55 : 1);
+        p.moved = false;
+        // 直升机变身倒计时：到期自动落地（下方不可通行时找最近空地）
+        if (p.heliT > 0 && --p.heliT === 0) landHeli(p);
+        const fly = p.heliT > 0;
+        const pSpeed = fly
+          ? CFG.PLAYER_SPEED * CFG.HELI_SPEED_MULT
+          : CFG.PLAYER_SPEED
+            * (p.level >= 3 ? 1.2 : 1)
+            * (p.boostTimer > 0 ? 1.55 : 1);
         if (dir >= 0 && p.spawnFx <= 0) {
-          tryMove(p, dir, pSpeed, true);
-          p.slideDir = onIce(p) ? p.dir : -1;
-        } else if (p.spawnFx <= 0 && p.slideDir >= 0) {
+          if (fly) flyMove(p, dir, pSpeed);
+          else {
+            tryMove(p, dir, pSpeed, true);
+            p.slideDir = onIce(p) ? p.dir : -1;
+          }
+        } else if (!fly && p.spawnFx <= 0 && p.slideDir >= 0) {
           // 惯性滑行不做转角辅助，避免贴墙时绕行穿出
           applyIceSlide(p, pSpeed, false);
         }
+        if (fly && frameNo % 15 === 0) AudioSys.rotor();
         if ((keys[km.fire] || GamepadInput.firing(gp) || (i === 0 && touchFire)) && p.spawnFx <= 0) {
+          // 直升机按满级火力（弹速 ×1.5）+ 连射（弹速 ×1.25）结算
+          const fl = fly ? 3 : p.level;
           const bSpeed = CFG.BULLET_SPEED
-            * (p.level >= 1 ? 1.5 : 1)
-            * (p.rapidTimer > 0 ? 1.25 : 1);
+            * (fl >= 1 ? 1.5 : 1)
+            * ((fly || p.rapidTimer > 0) ? 1.25 : 1);
           if (p.fire(bSpeed) && GamepadInput.connected(gp)) {
             GamepadInput.rumble(gp, 45, 0.15, 0.45); // 开火后坐力
           }
@@ -1917,6 +1986,9 @@ const Game = (() => {
         shield: p.shield > 0,
         level: p.level,
         flash: p.hitFlash > 0,
+        heli: p.heliT > 0,        // 直升机形态：渲染层换用旋翼机模型
+        heliT: p.heliT,           // 剩余帧（到期前闪烁提示）
+        moving: p.moved,          // 本帧有位移 → 机头前倾
       });
     }
 
@@ -2006,7 +2078,12 @@ const Game = (() => {
       const active = idx === 1 || mode === 2;
       $(`p${idx}-score`).textContent = p && active ? p.score : "-";
       $(`p${idx}-lives`).textContent = p && active ? p.lives : "-";
-      $(`p${idx}-weapon`).textContent = p && active ? WEAPON_NAMES[p.level] : "-";
+      // 直升机形态按满级火力显示，并带剩余秒数（每 10 tick 刷新一次）
+      const flying = !!(p && active && p.heliT > 0);
+      const fl = flying ? 3 : (p ? p.level : 0);
+      $(`p${idx}-weapon`).textContent = p && active
+        ? WEAPON_NAMES[fl] + (flying ? " 🚁" + Math.ceil(p.heliT / 60) + "s" : "")
+        : "-";
       const hpEl = $(`p${idx}-hp`);
       if (hpEl) {
         hpEl.textContent = p && active ? `${Math.max(0, p.hp)}/${p.maxHp || playerMaxHp()}` : "-";
@@ -2018,7 +2095,7 @@ const Game = (() => {
       const pips = $(`p${idx}-pips`);
       if (pips) {
         for (let i = 0; i < pips.childElementCount; i++) {
-          pips.children[i].classList.toggle("on", !!(p && active && i < p.level));
+          pips.children[i].classList.toggle("on", !!(p && active && i < fl));
         }
       }
       $(`panel-p${idx}`).classList.toggle("dim", !active);

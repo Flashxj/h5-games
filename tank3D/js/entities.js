@@ -47,6 +47,7 @@ class Tank {
     this.boostTimer = 0;      // 疾行靴剩余帧
     this.rapidTimer = 0;      // 连射匣剩余帧
     this.ship = false;        // 轮船：可渡水地形（永久，死亡失效）
+    this.heliT = 0;           // 武装直升机变身剩余帧（>0 = 飞行中：无视地形、空中无敌、满级穿甲 + 连射）
 
     // 生命值（玩家 / 重型敌 / Boss）
     this.hp = 1;
@@ -76,7 +77,11 @@ class Tank {
   fire(speed, opts) {
     opts = opts || {};
     if (this.cooldown > 0 || !this.alive) return false;
-    const maxB = this.isPlayer() ? (this.level >= 2 ? 2 : 1) : (this.kind === "boss" ? 3 : 1);
+    // 直升机形态：火力按满级（穿甲 / 双发 / 弹速加成）结算，并自带连射冷却
+    const heli = this.heliT > 0;
+    const lv = heli ? 3 : this.level;
+    const rapid = heli || this.rapidTimer > 0;
+    const maxB = this.isPlayer() ? (lv >= 2 ? 2 : 1) : (this.kind === "boss" ? 3 : 1);
     let mine = 0;
     for (let i = 0; i < this.bullets.length; i++) if (!this.bullets[i].dead) mine++;
     if (mine >= maxB) return false;
@@ -84,20 +89,22 @@ class Tank {
     // 从车体正中沿朝向伸出到炮口（与 Tanks3D.MUZZLE_Z / boss scale 对齐）
     let muzzle = this.size === 2 ? 1.55 : 0.88;
     if (this.isPlayer() && CFG.TANK_LEVEL_SCALES) {
-      muzzle *= CFG.TANK_LEVEL_SCALES[this.level] || 1; // 低火力车体更小，炮口同步缩进
+      muzzle *= CFG.TANK_LEVEL_SCALES[lv] || 1; // 低火力车体更小，炮口同步缩进
     }
     const ox = this.cx + this.size / 2 + d.x * muzzle;
     const oy = this.cy + this.size / 2 + d.y * muzzle;
-    this.bullets.push(new Bullet(
+    const bullet = new Bullet(
       ox, oy,
       this.dir,
       speed,
       this.isEnemy() ? "enemy" : "player",
-      this.level >= 3 || opts.power === 2 ? 2 : 1
-    ));
+      lv >= 3 || opts.power === 2 ? 2 : 1
+    );
+    if (heli) bullet.heli = true; // 渲染层据此抬高弹道（从空中射向地面）
+    this.bullets.push(bullet);
     // 玩家冷却：火力等级 ≥1（速射）缩短；连射匣更短；Boss 弹容更大
     this.cooldown = this.isEnemy() ? (this.kind === "boss" ? 30 : 40 + Math.random() * 40)
-      : (this.rapidTimer > 0 ? 4 : (this.level >= 1 ? 8 : 12));
+      : (rapid ? 4 : (lv >= 1 ? 8 : 12));
     if (this.isPlayer()) AudioSys.fire();
     FX.muzzle(ox, oy, this.dir);
     return true;
@@ -170,10 +177,10 @@ class Bullet {
   }
 }
 
-// 经典六件套 + 疾行 / 维修 / 电磁 / 破障 / 连射 / 轮船
+// 经典六件套 + 疾行 / 维修 / 电磁 / 直升机 / 连射 / 轮船
 const POWERUP_KINDS = [
   "star", "helmet", "bomb", "timer", "wall", "life",
-  "boot", "heal", "emp", "drill", "rapid", "ship",
+  "boot", "heal", "emp", "heli", "rapid", "ship",
 ];
 
 class Powerup {

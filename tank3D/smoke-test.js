@@ -86,7 +86,8 @@ check("战役后段与无尽 Boss 节奏", isBossStage(23) && isBossStage(27) &&
       const hit = new RegExp(k + ":\\s*(\\d+)").exec(body);
       return hit ? +hit[1] : 0;
     };
-    check("闪红掉落：火力权重大于加命和破障", num("star") > num("life") && num("star") > num("drill") && num("helmet") > num("life"));
+    check("闪红掉落：火力权重大于加命和直升机", num("star") > num("life") && num("star") > num("heli") && num("helmet") > num("life"));
+    check("破障已从掉落权重表移除", num("drill") === 0 && num("heli") > 0);
   }
 }
 
@@ -98,11 +99,14 @@ for (let s = 0; s < STAGES.length; s++) {
 
 {
   const entSrc = fs.readFileSync(path.join(__dirname, "js/entities.js"), "utf8");
-  check("道具种类含新扩展", /boot/.test(entSrc) && /heal/.test(entSrc) && /emp/.test(entSrc) && /drill/.test(entSrc) && /rapid/.test(entSrc));
-  const kinds = ["star", "helmet", "bomb", "timer", "wall", "life", "boot", "heal", "emp", "drill", "rapid", "ship"];
+  check("道具种类含新扩展", /boot/.test(entSrc) && /heal/.test(entSrc) && /emp/.test(entSrc) && /heli/.test(entSrc) && /rapid/.test(entSrc));
+  const kinds = ["star", "helmet", "bomb", "timer", "wall", "life", "boot", "heal", "emp", "heli", "rapid", "ship"];
   check("道具种类共 12 种", (entSrc.match(/POWERUP_KINDS\s*=\s*\[([\s\S]*?)\]/) || [])[1]
     ? kinds.every(k => entSrc.includes(`"${k}"`))
     : false);
+  // 破障道具整体移除：逻辑层任何地方都不应再出现 drill（避免遗留死代码 / 幽灵道具）
+  const gameSrc = fs.readFileSync(path.join(__dirname, "js/game.js"), "utf8");
+  check("破障道具已移除（entities / game 无 drill）", !/"drill"/.test(entSrc) && !/"drill"/.test(gameSrc));
 }
 
 // ================= 第二部分：无头模拟 =================
@@ -1230,6 +1234,128 @@ if (G) {
       key("KeyW"); ticks(30); up("KeyW");
       check("有船渡水北进", p.cy < wy + 0.9 && Math.abs(p.cx - wx) < 0.3);
     }
+    G.debug().backToMenu();
+    ticks(5);
+  }
+
+  // ---- 武装直升机道具：20 秒变身，无视地形飞行，满级穿甲 + 连射，空中无敌 ----
+  section("武装直升机");
+  {
+    const C = win.__exports.CFG;
+    check("直升机价格入表 / 破障价格已删", C.SHOP_PRICES.heli === 2500 && C.SHOP_PRICES.drill === undefined);
+    check("直升机参数：20 秒 / 速度同疾行", C.HELI_TIME === 1200 && C.HELI_SPEED_MULT === 1.55);
+    // 「商店布局」一节按下了 WASD / 空格 / 方向键却未释放，键盘优先级最高会盖掉本节的输入 —— 先全部松开
+    for (const c of ["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown",
+                     "ArrowLeft", "ArrowRight", "Space", "Enter", "KeyP", "KeyF"]) up(c);
+    ticks(1);
+    G.debug().backToMenu();
+    ticks(5);
+    G.debug().startStage(1); // 第 2 关水域要塞：有钢有水
+    check("进入商店", G.debug().state === "shop");
+    const p = G.debug().players[0];
+    p.score = 5000;
+    p.bag.length = 0;        // 前面段落可能残留道具，清空背包避免满包拒买
+    check("购买直升机入包", G.debug().buyShopItem(0, "heli") === true && p.bag.includes("heli"));
+    pastShopIntro();
+    check("商店后进入战斗", G.debug().state === "play");
+    p.spawnFx = 0;
+    p.shield = 99999;        // 测试期间免受流弹干扰（无敌判定单独把护盾清零）
+    for (const e of G.debug().enemies) { e.alive = false; e.dying = 0; e.bullets.length = 0; }
+    G.debug().useBagItem(0);
+    check("变身生效：20 秒", p.heliT === C.HELI_TIME);
+    check("HUD 显示穿甲 + 直升机倒计时", /穿甲/.test(documentStub.getElementById("p1-weapon").textContent)
+      && /🚁/.test(documentStub.getElementById("p1-weapon").textContent));
+
+    const d = G.debug();
+    const pass = (t) => t === 0 || t === 4 || t === 5;
+    // 找一块「下方格可通行」的钢 / 砖格与水格，玩家从下方北上撞入
+    const findObstacle = (kinds) => {
+      for (let y = 2; y < C.ROWS - 2; y++)
+        for (let x = 2; x < C.COLS - 2; x++)
+          if (kinds.includes(d.map[y][x]) && pass(d.map[y + 1][x])) return [x, y];
+      return null;
+    };
+    const wall = findObstacle([2, 1]);
+    const water = findObstacle([3]);
+    check("本关存在可测试的钢/砖与水域", !!wall && !!water);
+    if (wall) {
+      const [wx, wy] = wall;
+      // 对照：坦克形态被同一格拦住
+      p.heliT = 0;
+      p.cx = wx; p.cy = wy + 1;
+      key("KeyW"); ticks(30); up("KeyW");
+      check("坦克形态被钢/砖拦住", p.cy >= wy + 0.9);
+      // 直升机形态直接飞入
+      p.heliT = 600;
+      p.cx = wx; p.cy = wy + 1;
+      key("KeyW"); ticks(30); up("KeyW");
+      check("直升机无视钢/砖飞行", p.cy < wy + 0.9 && Math.abs(p.cx - wx) < 0.3);
+    }
+    if (water) {
+      const [wx, wy] = water;
+      p.ship = false;
+      p.cx = wx; p.cy = wy + 1;
+      key("KeyW"); ticks(30); up("KeyW");
+      check("直升机无视水面飞行", p.cy < wy + 0.9 && Math.abs(p.cx - wx) < 0.3);
+    }
+    // 边界钢墙仍不可飞出
+    p.cx = 1; p.cy = 12;
+    key("KeyA"); ticks(20); up("KeyA");
+    check("地图边界不可飞出", p.cx === 1 && p.cy === 12);
+
+    // 速度 = 疾行：找一段两格长的竖直空走廊（远离敌方出生道），飞行 / 疾行各走 10 帧位移相等
+    let corridor = null;
+    for (let y = 10; y < C.ROWS - 4 && !corridor; y++)
+      for (let x = 2; x < C.COLS - 2 && !corridor; x++)
+        if (pass(d.map[y][x]) && pass(d.map[y + 1][x])) corridor = [x, y];
+    check("本关存在可测试的空走廊", !!corridor);
+    const walkDown = () => {
+      p.cx = corridor[0]; p.cy = corridor[1]; p.level = 0;
+      key("KeyS"); ticks(10); up("KeyS");
+      return p.cy - corridor[1];
+    };
+    if (corridor) {
+      p.heliT = 600; p.boostTimer = 0;
+      const distFly = walkDown();
+      p.heliT = 0; p.boostTimer = 480;
+      const distBoot = walkDown();
+      check("飞行移速 = 疾行靴", distFly > 0.5 && Math.abs(distFly - distBoot) < 1e-9);
+    }
+
+    // 火力：满级穿甲 + 连射冷却 + 双发弹容
+    p.heliT = 600; p.level = 0; p.cooldown = 0; p.bullets.length = 0;
+    check("直升机开火 = 穿甲弹", p.fire(C.BULLET_SPEED) === true && p.bullets.length === 1
+      && p.bullets[0].power === 2 && p.bullets[0].heli === true);
+    check("直升机冷却 4 帧（连射）", p.cooldown === 4);
+    p.cooldown = 0;
+    check("直升机可双发", p.fire(C.BULLET_SPEED) === true && p.bullets.length === 2);
+    p.cooldown = 0;
+    check("第三发被弹容拦下", p.fire(C.BULLET_SPEED) === false);
+    p.bullets.length = 0;
+
+    // 空中无敌：护盾清零、站在空地上，敌弹打在身上不扣血；对照：落地后同一发弹会扣血
+    if (corridor) {
+      p.cx = corridor[0]; p.cy = corridor[1]; p.shield = 0; p.hp = p.maxHp;
+      G.bulletHit({ x: p.cx + 0.5, y: p.cy + 0.5, dir: 2, owner: "enemy", power: 2, speed: 0.1, dead: false });
+      check("空中无敌：敌弹穿身而过", p.hp === p.maxHp && p.alive);
+      p.heliT = 0;
+      G.bulletHit({ x: p.cx + 0.5, y: p.cy + 0.5, dir: 2, owner: "enemy", power: 1, speed: 0.1, dead: false });
+      check("对照：坦克形态同一发敌弹扣血", p.hp === p.maxHp - 1 && p.alive);
+      p.hp = p.maxHp;
+    }
+    p.shield = 99999;
+
+    // 到期落地：悬停在钢/砖上，倒计时归零 → 自动落到最近可通行格
+    if (wall) {
+      p.cx = wall[0]; p.cy = wall[1]; p.heliT = 1;
+      ticks(1);
+      const cell = d.map[Math.floor(p.cy)][Math.floor(p.cx)];
+      check("到期自动落到最近可通行格", p.heliT === 0 && pass(cell));
+    }
+    // 换关 / 重开清零变身
+    p.heliT = 100;
+    G.debug().startStage(1);
+    check("换关 / 重开清零变身", p.heliT === 0);
     G.debug().backToMenu();
     ticks(5);
   }

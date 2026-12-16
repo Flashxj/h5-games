@@ -60,6 +60,14 @@ const Tanks3D = (() => {
     return m;
   }
 
+  /** 圆柱 / 球等零件的快捷放置（旋翼机模型用；朝向随后按需设置 rotation） */
+  function addMesh(parent, geo, material, x, y, z) {
+    const m = new THREE.Mesh(geo, material);
+    m.position.set(x, y, z);
+    parent.add(m);
+    return m;
+  }
+
   /**
    * 敌军四型外形差异（对齐经典坦克大战识别习惯）：
    * e1 普通 — 标准车体短炮
@@ -749,6 +757,125 @@ const Tanks3D = (() => {
     return group;
   }
 
+  // ====================== 武装直升机（玩家变身形态） ======================
+  // 局部前向 −Z（与坦克一致）。根 Group 由 scene 定位到悬停高度（CFG.HELI_HOVER）；
+  // tilt 子组承载机身并做前倾；rotor / tailRotor 每帧由 scene 转动；
+  // marker 是贴地暗色圆盘，标示直升机实际所压的格子（俯视角下高空机身有视差）。
+  // 静态件按材质合批（bakeStaticMeshes），旋翼 / 尾桨是 Group 不会被合并。
+  const heliTemplates = new Map();
+
+  function buildHeliTemplate(kind) {
+    const base = COLORS[kind] || 0x9c9c9c;
+    const accent = kind === "p1" ? 0xfff6c0 : kind === "p2" ? 0xd8f8ff : 0xff8a80;
+    const hover = (typeof CFG !== "undefined" && CFG.HELI_HOVER) || 1.05;
+    const group = new THREE.Group();
+    group.userData.kind = kind;
+
+    // 贴地标记：不随机身倾斜，固定在地面高度
+    const marker = new THREE.Mesh(
+      new THREE.CircleGeometry(0.42, 24),
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.32, depthWrite: false })
+    );
+    marker.rotation.x = -Math.PI / 2;
+    marker.position.y = -hover + 0.03;
+    marker.name = "marker";
+    marker.renderOrder = 1;
+    group.add(marker);
+
+    const tilt = new THREE.Group();
+    tilt.name = "tilt";
+    group.add(tilt);
+
+    const bodyMat = mat(base, { metalness: 0.45, roughness: 0.42 });
+    const accentMat = mat(accent, { metalness: 0.3, roughness: 0.5 });
+    const darkMat = mat(0x3a4556, { metalness: 0.6, roughness: 0.4 });
+    const glassMat = mat(0x9ad8ff, {
+      emissive: 0x2a6a8a, emissiveIntensity: 0.35, transparent: true, opacity: 0.85, metalness: 0.1, roughness: 0.2,
+    });
+    const bladeMat = mat(0x22262e, { metalness: 0.5, roughness: 0.45 });
+    const hubMat = mat(0x8a9098, { metalness: 0.7, roughness: 0.3 });
+    const redMat = mat(0xff4a3a, { emissive: 0xff2a1a, emissiveIntensity: 0.6, metalness: 0.2, roughness: 0.4 });
+    const blurMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff, transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide,
+    });
+
+    // 机身（蛋形，纵向略长）+ 前部座舱玻璃 + 暗色船腹
+    const fuselage = addMesh(tilt, new THREE.SphereGeometry(0.34, 20, 14), bodyMat, 0, 0.02, 0.02);
+    fuselage.scale.set(0.80, 0.60, 1.25);
+    const glass = addMesh(tilt, new THREE.SphereGeometry(0.24, 16, 12), glassMat, 0, 0.08, -0.26);
+    glass.scale.set(0.78, 0.60, 0.95);
+    const belly = addMesh(tilt, new THREE.SphereGeometry(0.30, 16, 10), darkMat, 0, -0.12, 0.04);
+    belly.scale.set(0.74, 0.42, 1.10);
+
+    // 尾梁（向 +Z 收细）+ 垂尾
+    const boom = addMesh(tilt, new THREE.CylinderGeometry(0.045, 0.075, 0.70, 8), darkMat, 0, 0.04, 0.62);
+    boom.rotation.x = Math.PI / 2;
+    addMesh(tilt, new THREE.BoxGeometry(0.035, 0.24, 0.16), accentMat, 0, 0.18, 0.92);
+
+    // 尾桨：绕 X 轴旋转（叶片在 YZ 平面）
+    const tailRotor = new THREE.Group();
+    tailRotor.name = "tailRotor";
+    tailRotor.position.set(0.07, 0.18, 0.98);
+    const trHub = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), hubMat);
+    const trBlade = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.30, 0.035), bladeMat);
+    tailRotor.add(trHub, trBlade);
+    tilt.add(tailRotor);
+
+    // 旋翼轴 + 主旋翼（绕 Y 轴旋转，两叶）+ 半透明扫掠盘
+    addMesh(tilt, new THREE.CylinderGeometry(0.035, 0.045, 0.18, 8), darkMat, 0, 0.30, 0.0);
+    const rotor = new THREE.Group();
+    rotor.name = "rotor";
+    rotor.position.set(0, 0.40, 0.0);
+    const hub = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), hubMat);
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.018, 0.07), bladeMat);
+    rotor.add(hub, blade);
+    tilt.add(rotor);
+    const blur = addMesh(tilt, new THREE.CircleGeometry(0.70, 28), blurMat, 0, 0.385, 0.0); // 略低于桨叶，避免深度打架
+    blur.rotation.x = -Math.PI / 2;
+
+    // 短翼 + 两侧武器吊舱（火箭头朝前 −Z）
+    addMesh(tilt, new THREE.BoxGeometry(0.56, 0.04, 0.16), darkMat, 0, -0.02, 0.0);
+    for (const sx of [-1, 1]) {
+      const pod = addMesh(tilt, new THREE.CylinderGeometry(0.065, 0.065, 0.40, 8), darkMat, sx * 0.31, -0.07, 0.02);
+      pod.rotation.x = Math.PI / 2;
+      const tip = addMesh(tilt, new THREE.ConeGeometry(0.05, 0.12, 6), redMat, sx * 0.31, -0.07, -0.23);
+      tip.rotation.x = -Math.PI / 2;
+      // 滑橇 + 前后支柱
+      const skid = addMesh(tilt, new THREE.CylinderGeometry(0.018, 0.018, 0.56, 6), darkMat, sx * 0.22, -0.30, 0.02);
+      skid.rotation.x = Math.PI / 2;
+      addMesh(tilt, new THREE.BoxGeometry(0.03, 0.14, 0.03), darkMat, sx * 0.18, -0.23, 0.14);
+      addMesh(tilt, new THREE.BoxGeometry(0.03, 0.14, 0.03), darkMat, sx * 0.18, -0.23, -0.10);
+    }
+
+    bakeStaticMeshes(tilt);
+    // 模板 userData 只放原始值（Three 的 clone 用 JSON 深拷贝 userData，放 Object3D 会循环引用）；
+    // tilt / rotor / tailRotor / marker 由 makeHeliMesh 克隆后按 name 回查
+    return group;
+  }
+
+  function makeHeliMesh(kind) {
+    let tpl = heliTemplates.get(kind);
+    if (!tpl) {
+      tpl = buildHeliTemplate(kind);
+      heliTemplates.set(kind, tpl);
+    }
+    const group = tpl.clone(true);
+    cloneMats(group);
+    const flashMats = [];
+    group.traverse((o) => {
+      if (!o.isMesh) return;
+      o.castShadow = false;
+      o.receiveShadow = false;
+      if (o.material && o.material.emissive && o.name !== "marker") flashMats.push(o);
+    });
+    group.userData.flashMats = flashMats;
+    group.userData.tilt = group.getObjectByName("tilt");
+    group.userData.rotor = group.getObjectByName("rotor");
+    group.userData.tailRotor = group.getObjectByName("tailRotor");
+    group.userData.marker = group.getObjectByName("marker");
+    return group;
+  }
+
   function makeBulletMesh(power) {
     const g = new THREE.Group();
     g.userData.power = power;
@@ -1106,7 +1233,7 @@ const Tanks3D = (() => {
     boot:   { accent: "#7dffb3", soft: "#c8ffe0", deep: "#1a5a38", label: "靴" },
     heal:   { accent: "#5eead4", soft: "#b2f5ea", deep: "#0f5a52", label: "修" },
     emp:    { accent: "#60a5fa", soft: "#bfdbfe", deep: "#1e3a6e", label: "电" },
-    drill:  { accent: "#fbbf24", soft: "#fde68a", deep: "#7a4a10", label: "破" },
+    heli:   { accent: "#c0ca33", soft: "#e6ee9c", deep: "#4a4e0e", label: "升" },
     rapid:  { accent: "#fb7185", soft: "#fecdd3", deep: "#7a1830", label: "连" },
     ship:   { accent: "#53d7e8", soft: "#b8f1f8", deep: "#0e5468", label: "船" },
   };
@@ -1290,27 +1417,33 @@ const Tanks3D = (() => {
         ctx.lineTo(Math.cos(a) * size * 0.22, Math.sin(a) * size * 0.22);
         ctx.stroke();
       }
-    } else if (kind === "drill") {
-      // 钻头：T 型手柄 + 向下收尖的锥形钻身 + 斜向螺纹
+    } else if (kind === "heli") {
+      // 俯视武装直升机（机头朝上）：主旋翼横线 + 尾梁 + 尾桨 + 两侧武器吊舱 + 机身椭圆 + 座舱玻璃 + 桨毂
+      ctx.strokeStyle = theme.soft;
+      ctx.lineWidth = Math.max(2, size * 0.035);
+      ctx.beginPath();                                                         // 主旋翼（左右两叶）
+      ctx.moveTo(-size * 0.36, -size * 0.03);
+      ctx.lineTo(size * 0.36, -size * 0.03);
+      ctx.stroke();
+      ctx.beginPath();                                                         // 尾桨
+      ctx.moveTo(-size * 0.08, size * 0.30);
+      ctx.lineTo(size * 0.08, size * 0.30);
+      ctx.stroke();
       ctx.fillStyle = theme.accent;
-      ctx.fillRect(-size * 0.15, -size * 0.24, size * 0.30, size * 0.06);      // T 型手柄
-      ctx.beginPath();
-      ctx.moveTo(-size * 0.07, -size * 0.16);                                  // 钻肩左
-      ctx.lineTo(size * 0.07, -size * 0.16);                                   // 钻肩右
-      ctx.lineTo(size * 0.05, size * 0.02);                                    // 锥身收窄
-      ctx.lineTo(0, size * 0.22);                                              // 钻尖
-      ctx.lineTo(-size * 0.05, size * 0.02);
-      ctx.closePath();
+      ctx.fillRect(-size * 0.025, size * 0.10, size * 0.05, size * 0.20);      // 尾梁
+      ctx.fillRect(-size * 0.20, size * 0.02, size * 0.06, size * 0.10);      // 武器吊舱 ×2
+      ctx.fillRect(size * 0.14, size * 0.02, size * 0.06, size * 0.10);
+      ctx.beginPath();                                                         // 机身
+      ctx.ellipse(0, size * 0.02, size * 0.11, size * 0.17, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.strokeStyle = theme.soft;
-      ctx.lineWidth = Math.max(1.5, size * 0.028);
-      ctx.beginPath();                                                         // 螺纹刻线
-      ctx.moveTo(-size * 0.055, -size * 0.07);
-      ctx.lineTo(size * 0.055, -size * 0.04);
-      ctx.moveTo(-size * 0.045, size * 0.02);
-      ctx.lineTo(size * 0.045, size * 0.05);
-      ctx.stroke();
+      ctx.fillStyle = theme.soft;
+      ctx.beginPath();                                                         // 座舱玻璃
+      ctx.ellipse(0, -size * 0.06, size * 0.065, size * 0.06, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();                                                         // 桨毂
+      ctx.arc(0, -size * 0.03, size * 0.035, 0, Math.PI * 2);
+      ctx.fill();
     } else if (kind === "rapid") {
       for (let i = 0; i < 3; i++) {
         const x = -size * 0.14 + i * size * 0.12;
@@ -1411,7 +1544,7 @@ const Tanks3D = (() => {
 
   return {
     COLORS, yawFromDir, MUZZLE_Z,
-    makeTankMesh, makeBulletMesh, makeEagleMesh, markEagleDead, makePowerupMesh,
+    makeTankMesh, makeHeliMesh, makeBulletMesh, makeEagleMesh, markEagleDead, makePowerupMesh,
     powerupIconURL, drawPowerupIcon,
   };
 })();
