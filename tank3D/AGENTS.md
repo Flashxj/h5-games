@@ -60,6 +60,8 @@ tank3D/
 - **冰面滑行**：冰格上松手仍惯性滑动，撞墙或离冰停止
 - 12 种道具（火力/护盾/清场/冻结/钢墙/加命/疾行/维修/电磁/直升机/连射/轮船）；轮船为永久渡水（玩家可通行水格），阵亡即失效；关前商店用累计得分购买入背包（最多 2 格），战斗中 **F / 0 / 手柄 LB** FIFO 使用；掉落道具仍为朝向镜头的图标徽章
 - **武装直升机**（`heli`，`Tank.heliT` 帧倒计时，`CFG.HELI_*`）：25 秒变身——`flyMove` 无视地形与坦克（仅边界钢墙拦停，敌人可从下方驶过、不占出生道）、移速同疾行、`Tank.fire` 按 `lv=3 + rapid` 结算（穿甲 / 双发 / 冷却 4）、敌弹与 Boss 冲撞均跳过飞行中玩家；到期 `landHeli` 从中心格 BFS 找最近可通行格（`canOccupy` + 排除老鹰区）原地降落。渲染：scene.js 用独立 `heliPool` 挂 `Tanks3D.makeHeliMesh`，变身期间坦克模型只隐藏不销毁（保着色器热缓存），悬停高度 `HELI_HOVER`、贴地 `marker` 标示所压格子、到期前 `HELI_BLINK` 帧闪烁；阵亡 / 换关清零
+- **双人合体攻击**（`CFG.COMBO_*`）：两人列对齐（偏差 ≤ `COMBO_ALIGN`）且在 `COMBO_WINDOW` 帧窗口内各射出一发竖直炮弹（朝上/朝下）→ `triggerFusionBeam` 两弹合体为贯穿光束：沿列清除敌坦克与敌弹、贯穿摧毁砖墙（钢墙截断覆盖范围）、Boss 受 `COMBO_BEAM_DMG` 固定伤害（`hitBoss(t, b, dmg, killer)` 支持伤害/击杀者覆盖）；基地护墙（`baseWalls`，含难度工事）与老鹰豁免。`COMBO_COOLDOWN` 冷却防连发；特效 `FX.beam`（effects3d.js 的 `beam` 粒子类型：沿世界 Z 拉伸的胶囊光柱），音效 `AudioSys.fusion`；击杀记到后开火者（完成合体者）名下
+- **Boss 战 BGM 血量联动**（audio.js `startBgm("boss", tier)` / `setBossBgmTier`）：Boss 登场后约 0.9s 起循环战斗曲（C 小调 4 小节，每次预排一整个循环、`setTimeout` 续排、`bgmGen` 代际作废）；血量 2/3 与 1/3 两道换档线 → 三档强度（档 1 阴沉低音+疏旋律 → 档 2 加鼓组提速 → 档 3 再提速+旋律高八度+鼓点加密），换档掐断重进；50% 狂暴（`enrage` 音效）是玩法分层、与音乐线错开。暂停即停（`stopBgm`），恢复 / 换档由 game 层 `bossMusTier` 驱动重启；Boss 阵亡、过关、判负、回菜单时收束
 - 状态机含 **shop**（`startStage` → shop → intro → play）
 - 36 手工关卡 + 主菜单无尽（通关后解锁，通关后播结局字幕）；第 4/8/12/16/20/24/28/32/36 关 BOSS（冲撞/召唤/弹幕轮换）
 - 画质固定、不提供档位：256 烘焙贴图 + 法线，地形与粒子实例化，软阴影 1024，像素比封顶 1.5

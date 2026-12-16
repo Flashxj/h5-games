@@ -252,7 +252,7 @@ const stubFX = {
   reset() {}, update() {}, shakeOffset() { return { x: 0, y: 0 }; },
   drawUnder() {}, drawOver() {},
   sparks() {}, smoke() {}, ring() {}, debris() {}, explosion() {},
-  muzzle() {}, hit() {}, track() {}, freezeAura() {}, text() {}, score() {}, shake() {},
+  muzzle() {}, hit() {}, track() {}, freezeAura() {}, beam() {}, text() {}, score() {}, shake() {},
   getTexts() { return []; },
   setMaxParticles() {},
 };
@@ -705,9 +705,12 @@ if (G) {
     let audioSafe = true;
     try {
       AS.setVolume(0.5); AS.startBgm("battle"); AS.stopBgm();
+      AS.startBgm("boss", 1); AS.setBossBgmTier(2); AS.setBossBgmTier(3); AS.setBossBgmTier(3); AS.stopBgm();
       AS.bossAppear(); AS.chargeWarn(); AS.chargeRush(); AS.summon(); AS.ringShot(); AS.hiScore();
+      AS.fusion();
     } catch (e) { audioSafe = false; console.log("  异常: " + e.message); }
     check("音频模块无头环境空安全", audioSafe);
+    check("Boss BGM 换档无副作用", AS.bossBgmTier === 0);
   }
 
   G.debug().backToMenu();
@@ -1356,6 +1359,158 @@ if (G) {
     p.heliT = 100;
     G.debug().startStage(1);
     check("换关 / 重开清零变身", p.heliT === 0);
+    G.debug().backToMenu();
+    ticks(5);
+  }
+
+  // ---- 双人合体攻击：同列同步开火 → 贯穿光束 ----
+  section("双人合体攻击");
+  {
+    const C = win.__exports.CFG;
+    check("合体参数配置",
+      C.COMBO_WINDOW > 0 && C.COMBO_COOLDOWN > C.COMBO_WINDOW
+      && C.COMBO_BEAM_DMG >= 2 && C.COMBO_BEAM_WIDTH > 0 && C.COMBO_ALIGN > 0 && C.COMBO_ALIGN < 1);
+    // 前面段落可能残留按键，先全部松开
+    for (const c of ["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown",
+                     "ArrowLeft", "ArrowRight", "Space", "Enter", "KeyP", "KeyF", "Digit0"]) up(c);
+    ticks(1);
+    G.debug().backToMenu();
+    ticks(5);
+    G.debug().startGame(2);
+    pastShopIntro();
+    check("双人模式进入战斗", G.debug().state === "play" && G.debug().players.length === 2);
+    // pastShopIntro 的 advance 只推时间不跑帧，首步 dt 被钳到 100ms 会连补 6 个逻辑帧；
+    // 先烧掉这帧突发，之后的 ticks(1) 才是严格的单逻辑帧（合体断言依赖精确帧数）
+    ticks(1);
+
+    const d = G.debug();
+    const p1 = d.players[0], p2 = d.players[1];
+    const m = d.map;
+    const COL = 11;
+    // 第 11 列清出竖直通道：行 15 埋钢墙（截断光束）、行 8 放普通砖（应被贯穿）、
+    // 行 17 放基地护墙砖（easy 难度工事位，baseWalls 内，光束应豁免）
+    for (let y = 2; y <= 24; y++) m[y][COL] = 0;
+    m[8][COL] = 1;
+    m[15][COL] = 2;
+    m[17][COL] = 1;
+    check("护墙豁免用例就绪（简单难度工事位）", d.difficulty === "easy");
+    // 长快进期间防智能敌军掘进拆家：基地外围临时加钢（同 600 tick 稳定性小节）
+    for (let x = 11; x <= 14; x++) m[22][x] = 2;
+    for (let y = 23; y <= 24; y++) { m[y][11] = 2; m[y][14] = 2; }
+    // 两人同列竖直站位（P1 下 / P2 上），同帧朝上开火
+    p1.cx = COL; p1.cy = 20; p1.dir = 0; p1.slideDir = -1;
+    p2.cx = COL; p2.cy = 6; p2.dir = 0; p2.slideDir = -1;
+    p1.spawnFx = 0; p2.spawnFx = 0;
+    p1.cooldown = 0; p2.cooldown = 0;
+    p1.bullets.length = 0; p2.bullets.length = 0;
+    p1.shield = 99999; p2.shield = 99999;
+    // 敌占位：列内覆盖段（12 行）、钢墙所在行（15 行，截断外）、列外（20 行 14 列）
+    const mkStub = (cx, cy) => ({
+      kind: "e1", type: 1, alive: true, cx, cy, dir: 2, size: 1,
+      spawnFx: 0, shield: 0, hitFlash: 0, slideDir: -1, moved: false, frame: 0,
+      hp: 1, maxHp: 1, powerup: false, bullets: [],
+      aiTimer: 999999, aiDir: 2, speed: 0, cooldown: 999999,
+      updateBullets() {}, fire() { return false; },
+      isEnemy() { return true; }, isPlayer() { return false; },
+      center() { return { x: cx + 0.5, y: cy + 0.5 }; }, color() { return "#a87878"; },
+    });
+    for (const e of d.enemies) { e.alive = false; e.bullets.length = 0; }
+    d.enemies.length = 0;
+    d.spawnQueue.length = 0;
+    d.spawnQueue.push({ type: 1, powerup: false });
+    const inCol = mkStub(COL, 12);
+    const blocked = mkStub(COL, 15);
+    const offCol = mkStub(COL + 3, 20);
+    d.enemies.push(inCol, blocked, offCol);
+    key("Space"); key("Enter");
+    ticks(1);
+    up("Space"); up("Enter");
+    check("同列同步开火触发合体（进入冷却）", d.comboCd === C.COMBO_COOLDOWN);
+    check("光束击杀列内覆盖段敌军", inCol.alive === false);
+    check("钢墙截断：钢墙行敌军不波及", blocked.alive === true);
+    check("列外敌军不波及", offCol.alive === true);
+    check("光束贯穿摧毁列内砖墙", m[8][COL] === 0);
+    check("基地护墙豁免（合体不拆自家防线）", m[17][COL] === 1);
+    ticks(1);
+    check("两发炮弹合而为一（弹匣清空）", p1.bullets.length === 0 && p2.bullets.length === 0);
+
+    // 冷却期内再次同步开火：不触发，且同步记录被吞（冷却结束不补触发）
+    ticks(40);
+    const fresh = mkStub(COL, 13);
+    d.enemies.push(fresh);
+    p1.cooldown = 0; p2.cooldown = 0;
+    p1.bullets.length = 0; p2.bullets.length = 0;
+    key("Space"); key("Enter");
+    ticks(1);
+    up("Space"); up("Enter");
+    check("冷却期内合体不触发", d.comboCd > 0 && fresh.alive === true);
+    ticks(C.COMBO_COOLDOWN + 5);
+    check("冷却结束无陈旧补触发", fresh.alive === true && d.comboCd === 0);
+    // 冷却转好后再次同步开火 → 再次合体
+    p1.cooldown = 0; p2.cooldown = 0;
+    p1.bullets.length = 0; p2.bullets.length = 0;
+    key("Space"); key("Enter");
+    ticks(1);
+    up("Space"); up("Enter");
+    check("冷却后可再次合体", fresh.alive === false && d.comboCd === C.COMBO_COOLDOWN);
+
+    // ---- Boss 关：合体光束重创 Boss + 血量联动音乐档位 ----
+    startPlay(3); // mode 仍为 2，retry 保留双玩家
+    {
+      const dd = G.debug();
+      dd.players[0].shield = 99999;
+      dd.players[1].shield = 99999;
+      dd.spawnQueue.length = 0;
+      for (const e of dd.enemies) { e.alive = false; e.bullets.length = 0; e.dying = 0; }
+      dd.enemies.length = 0;
+      ticks(10);
+    }
+    check("Boss 关出现警报", G.debug().bossWarnTimer > 0 || !!G.debug().boss);
+    ticks(140);
+    check("Boss 登场", !!G.debug().boss);
+    ticks(80); // 出生动画 60 + 起乐倒计时 55
+    check("Boss 登场起乐档 1", G.debug().bossMusTier === 1);
+    {
+      const dd = G.debug();
+      const b = dd.boss;
+      if (!b) {
+        check("Boss 存在（后续断言依赖）", false);
+      } else {
+        // 挪回出生净空区（clearZone 已清地形），保证后续弹着点不撞墙
+        b.cx = 12; b.cy = 1; b.chargeState = 0;
+        b.hp = Math.ceil(b.maxHp * 2 / 3) + 1;
+        G.bulletHit({ x: b.cx + 1, y: b.cy + 1, dir: 2, owner: "player", power: 1, speed: 0.1, dead: false });
+        check("血量跌破 2/3：音乐换档 2", dd.bossMusTier === 2);
+        b.hp = Math.ceil(b.maxHp / 3) + 1;
+        G.bulletHit({ x: b.cx + 1, y: b.cy + 1, dir: 2, owner: "player", power: 1, speed: 0.1, dead: false });
+        check("血量跌破 1/3：音乐换档 3", dd.bossMusTier === 3);
+        // 合体光束按固定伤害重创 Boss：两人挪入 Boss 所在列同步开火
+        const m3 = dd.map;
+        const BCOL = 12;
+        for (let y = 2; y <= 23; y++) m3[y][BCOL] = 0;
+        const q1 = dd.players[0], q2 = dd.players[1];
+        q1.cx = BCOL; q1.cy = 20; q1.dir = 0; q1.slideDir = -1;
+        q2.cx = BCOL; q2.cy = 6; q2.dir = 0; q2.slideDir = -1;
+        q1.spawnFx = 0; q2.spawnFx = 0;
+        q1.cooldown = 0; q2.cooldown = 0;
+        q1.bullets.length = 0; q2.bullets.length = 0;
+        q1.shield = 99999; q2.shield = 99999;
+        b.hp = 6;
+        key("Space"); key("Enter");
+        ticks(1);
+        up("Space"); up("Enter");
+        check("合体光束按固定伤害重创 Boss",
+          b.hp === 6 - C.COMBO_BEAM_DMG && dd.comboCd === C.COMBO_COOLDOWN);
+        // 普通弹补刀 → 死亡分支即刻收束 BGM
+        b.hp = 1;
+        m3[Math.floor(b.cy + 1)][Math.floor(b.cx + 1)] = 0;
+        G.bulletHit({ x: b.cx + 1, y: b.cy + 1, dir: 2, owner: "player", power: 1, speed: 0.1, dead: false });
+        check("Boss 阵亡：战斗 BGM 即刻收束", dd.bossMusTier === 0 && b.dying > 0);
+        ticks(220); // 死亡演出 + 过关判定
+        advance(200);
+      }
+    }
+    check("Boss 战后过关", G.debug().state === "clear");
     G.debug().backToMenu();
     ticks(5);
   }

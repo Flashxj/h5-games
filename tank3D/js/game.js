@@ -48,6 +48,13 @@ const Game = (() => {
   let shopSel = [0, 0];         // 各玩家商店选中下标
   let itemKeyPrev = [false, false];
   let itemPulse = [false, false];
+  // 双人合体攻击：同列同步竖直开火 → 贯穿光束（详见 triggerFusionBeam）
+  let comboAtkCd = 0;           // 冷却剩余帧
+  let duoFireTick = [-1, -1];   // 各玩家最近一次「同列竖直开火」的帧号
+  let duoFireX = [0, 0];        // 开火时的列中心（格坐标）
+  // Boss 战 BGM：血量分层驱动（1 = 满血~2/3 · 2 = 2/3~1/3 · 3 = <1/3），0 = 停
+  let bossMusTier = 0;
+  let bossMusDelay = 0;         // Boss 登场后起乐倒计时（登场音效让路）
 
   // 难度选择（菜单 ←→ 切换，localStorage 持久化）
   const DIFF_KEYS = ["easy", "normal", "hard"];
@@ -283,6 +290,10 @@ const Game = (() => {
     baseSteelTimer = 0;
     respawnTimers = { 1: 0, 2: 0 };
     firedBullet = false;
+    comboAtkCd = 0;
+    duoFireTick = [-1, -1];
+    bossMusTier = 0;
+    bossMusDelay = 0;
     for (let i = 1; i <= mode; i++) spawnPlayer(i);
 
     if (introTimer) clearTimeout(introTimer);
@@ -586,6 +597,8 @@ const Game = (() => {
     boss = e;
     FX.explosion(13, 2, true, "#c04a55");
     AudioSys.bossAppear();
+    bossMusTier = 1;
+    bossMusDelay = 55; // 约 0.9s：登场音效收尾后进入 Boss 战 BGM
     syncHud();
   }
 
@@ -1106,9 +1119,10 @@ const Game = (() => {
     syncHud();
   }
 
-  function hitBoss(t, b) {
+  // dmg：伤害覆盖（合体光束固定伤害）；killer：击杀者玩家号覆盖（光束无实体弹可归属）
+  function hitBoss(t, b, dmg, killer) {
     if (t.dying > 0) return;
-    t.hp -= b.power >= 2 ? 2 : 1;
+    t.hp -= dmg != null ? dmg : (b.power >= 2 ? 2 : 1);
     t.hitFlash = 5;
     FX.hit(b.x, b.y);
     FX.sparks(b.x, b.y, 4, "#ff9a80", 0.06);
@@ -1124,10 +1138,130 @@ const Game = (() => {
       t.hp = 0;
       t.alive = false;
       t.dying = 96;
-      bossKiller = b.owner === "player" ? ownerIdx(b) : 0;
+      bossKiller = b.owner === "player" ? (killer != null ? killer : ownerIdx(b)) : 0;
+      // Boss 阵亡：战斗 BGM 即刻收束，余下交给死亡演出的爆炸声
+      bossMusTier = 0;
+      bossMusDelay = 0;
+      AudioSys.stopBgm();
       FX.explosion(t.cx + 1, t.cy + 1, true, "#ff6050");
       AudioSys.bigBoom();
       GamepadInput.rumble("all", 500, 0.8, 1);
+    } else {
+      // 血量联动音乐：2/3 与 1/3 两道换档线（50% 狂暴为玩法分层，与音乐错开）
+      updateBossMusicTier(t);
+    }
+    syncHud();
+  }
+
+  function updateBossMusicTier(t) {
+    const r = t.hp / t.maxHp;
+    const tier = r > 2 / 3 ? 1 : r > 1 / 3 ? 2 : 3;
+    if (tier === bossMusTier) return;
+    bossMusTier = tier;
+    // 起乐前（登场倒计时中）只记档位，倒计时结束按当前档起乐
+    if (bossMusDelay === 0) AudioSys.setBossBgmTier(tier);
+  }
+
+  // ---- 双人合体攻击：同列同步开火 → 贯穿光束 ----
+  // 触发：双人模式、两人存活且列对齐（横向偏差 ≤ CFG.COMBO_ALIGN）、在 CFG.COMBO_WINDOW 帧窗口内
+  // 各射出一发竖直炮弹（朝上 / 朝下）、冷却已转好。两弹合体为贯穿光束：沿列清除敌坦克与敌弹、
+  // 贯穿摧毁砖墙（钢墙截断光束）、Boss 受 CFG.COMBO_BEAM_DMG 固定伤害；
+  // 基地护墙（含难度工事）与老鹰豁免——合体光束不拆自家防线。
+  function checkFusionCombo() {
+    if (comboAtkCd > 0) comboAtkCd--;
+    if (mode !== 2) return;
+    const a = players[0], b = players[1];
+    if (!a || !b || !a.alive || !b.alive) return;
+    if (a.spawnFx > 0 || b.spawnFx > 0) return;
+    if (duoFireTick[0] < 0 || duoFireTick[1] < 0) return;
+    if (Math.abs(duoFireTick[0] - duoFireTick[1]) > CFG.COMBO_WINDOW) return;
+    if (Math.abs(duoFireX[0] - duoFireX[1]) > CFG.COMBO_ALIGN) return;
+    if (comboAtkCd > 0) {
+      // 冷却中完成的同步开火：吞掉记录，避免冷却一结束被陈旧记录自动补触发
+      duoFireTick[0] = duoFireTick[1] = -1;
+      return;
+    }
+    // 后开火者完成合体（同帧记 P1），击杀记入其名下
+    const completer = duoFireTick[0] >= duoFireTick[1] ? 1 : 2;
+    triggerFusionBeam(a, b, completer);
+    duoFireTick[0] = duoFireTick[1] = -1;
+  }
+
+  // 该格是否属于基地护墙（wall 道具加固范围，含难度外围工事）
+  function isBaseWall(x, y) {
+    for (let i = 0; i < baseWalls.length; i++) {
+      if (baseWalls[i][0] === x && baseWalls[i][1] === y) return true;
+    }
+    return false;
+  }
+
+  function triggerFusionBeam(a, b, pIdx) {
+    comboAtkCd = CFG.COMBO_COOLDOWN;
+    // 两发炮弹合而为一：吞掉各自最近射出的那发竖直弹
+    for (const p of [a, b]) {
+      for (let i = p.bullets.length - 1; i >= 0; i--) {
+        const bb = p.bullets[i];
+        if (!bb.dead && (bb.dir === 0 || bb.dir === 2)) { bb.dead = true; break; }
+      }
+    }
+    const x = (a.cx + b.cx) / 2 + 0.5; // 光束列中心（格中心）
+    const col = Math.max(1, Math.min(CFG.COLS - 2, Math.floor(x)));
+    // 列覆盖：从各玩家所在行上下延伸，钢墙截断（端点自身不拦——直升机可悬停在钢上方）
+    const reachFrom = (y0) => {
+      let lo = y0, hi = y0;
+      while (lo > 1 && map[lo - 1][col] !== 2) lo--;
+      while (hi < CFG.ROWS - 2 && map[hi + 1][col] !== 2) hi++;
+      return [lo, hi];
+    };
+    const ra = reachFrom(Math.floor(a.cy));
+    const rb = reachFrom(Math.floor(b.cy));
+    const covered = (y) => (y >= ra[0] && y <= ra[1]) || (y >= rb[0] && y <= rb[1]);
+    const yTop = Math.min(ra[0], rb[0]);
+    const yBot = Math.max(ra[1], rb[1]);
+
+    // 视听演出：贯穿光柱 + 震屏 + 双人手柄震动
+    FX.beam(x, yTop, yBot);
+    FX.text(x, (yTop + yBot + 1) / 2, "合体攻击!", "#7dffd8", 14);
+    FX.shake(5, 26);
+    AudioSys.fusion();
+    GamepadInput.rumble("all", 260, 0.7, 1);
+
+    // 贯穿摧毁砖墙（覆盖范围内；基地护墙豁免）
+    for (let y = yTop; y <= yBot; y++) {
+      const t = map[y][col];
+      if ((t === 1 || t === 6) && covered(y) && !isBaseWall(col, y)) {
+        map[y][col] = 0;
+        Render.updateTile(col, y, 0);
+        FX.explosion(col + 0.5, y + 0.5, false, "#c06a48");
+      }
+    }
+    // 敌坦克（含 Boss）：光束横向宽度与坦克占位盒重叠且纵向在覆盖行内
+    const w = CFG.COMBO_BEAM_WIDTH / 2;
+    for (const e of enemies) {
+      if (!e.alive || e.spawnFx > 0) continue;
+      if (!(e.cx < x + w && e.cx + e.size > x - w)) continue;
+      let inSpan = false;
+      for (let y = Math.floor(e.cy); y < Math.ceil(e.cy + e.size); y++) {
+        if (covered(y)) { inSpan = true; break; }
+      }
+      if (!inSpan) continue;
+      if (e.kind === "boss") {
+        if (e.dying === 0) {
+          hitBoss(e, { owner: "player", power: 2, x, y: e.cy + 1 }, CFG.COMBO_BEAM_DMG, pIdx);
+        }
+        continue;
+      }
+      killEnemy(e, pIdx);
+    }
+    // 敌弹湮灭（玩家弹不受影响，已各留一发被吞）
+    for (const e of enemies) {
+      for (const bl of e.bullets) {
+        if (bl.dead || bl.owner !== "enemy") continue;
+        if (bl.x > x - w && bl.x < x + w && covered(Math.floor(bl.y))) {
+          bl.dead = true;
+          FX.hit(bl.x, bl.y);
+        }
+      }
     }
     syncHud();
   }
@@ -1252,6 +1386,8 @@ const Game = (() => {
     state = "over";
     const reached = stage + 1;
     if (reached > best) { best = reached; localStorage.setItem("tank3d_best", best); }
+    bossMusTier = 0;
+    bossMusDelay = 0;
     AudioSys.stopBgm();
     const rec = recordScores();
     if (rec.list.length && rec.list[0].fresh) AudioSys.hiScore();
@@ -1281,6 +1417,8 @@ const Game = (() => {
   function stageClear() {
     if (state !== "play") return;
     state = "clear";
+    bossMusTier = 0;
+    bossMusDelay = 0;
     AudioSys.stopBgm();
     const bonusSnap = [];
     for (let i = 1; i <= mode; i++) {
@@ -1775,6 +1913,13 @@ const Game = (() => {
       AudioSys.alarm();
     }
 
+    // Boss 战 BGM：登场音效收尾后起乐（暂停时倒计时冻结；Boss 提前阵亡则作废）
+    if (bossMusDelay > 0) {
+      if (boss && boss.alive) {
+        if (--bossMusDelay === 0) AudioSys.startBgm("boss", bossMusTier);
+      } else bossMusDelay = 0;
+    }
+
     if (freezeTimer > 0) {
       freezeTimer--;
       if (freezeTimer > 0 && frameNo % 10 === 0) {
@@ -1846,8 +1991,14 @@ const Game = (() => {
           const bSpeed = CFG.BULLET_SPEED
             * (fl >= 1 ? 1.5 : 1)
             * ((fly || p.rapidTimer > 0) ? 1.25 : 1);
-          if (p.fire(bSpeed) && GamepadInput.connected(gp)) {
+          const fired = p.fire(bSpeed);
+          if (fired && GamepadInput.connected(gp)) {
             GamepadInput.rumble(gp, 45, 0.15, 0.45); // 开火后坐力
+          }
+          // 合体攻击记录：竖直方向（0 上 / 2 下）的射击参与同列同步判定
+          if (fired && (p.dir === 0 || p.dir === 2)) {
+            duoFireTick[i] = frameNo;
+            duoFireX[i] = p.cx + 0.5;
           }
         }
         if (itemPulse[i]) { useBagItem(p); itemPulse[i] = false; }
@@ -1855,6 +2006,9 @@ const Game = (() => {
       }
       p.updateBullets();
     }
+
+    // 双人合体攻击判定（同列 + 同步窗口内各射一发竖直炮弹）
+    checkFusionCombo();
 
     // 敌人
     for (const e of enemies) {
@@ -2245,13 +2399,16 @@ const Game = (() => {
       state = "paused";
       hideAllExcept("ov-pause");
       pauseSelect(0);
-      AudioSys.stopBgm();
+      AudioSys.stopBgm(); // 连 Boss 战 BGM 一并停（档位留在 bossMusTier，恢复时重启）
       AudioSys.pause();
     } else if (state === "paused") {
       // 暂停遮罩淡出（战场由虚化渐变到清晰），期间已是 play、遮罩不拦截触控
       hideAllExcept(null, CFG.OVERLAY_FADE_MS);
       state = "play";
-      // 原版开局军号只播一次，恢复暂停不重播
+      // 原版开局军号只播一次，恢复暂停不重播；Boss 战 BGM 按当前档位重启
+      if (bossMusTier > 0 && bossMusDelay === 0 && boss && boss.alive && boss.dying === 0) {
+        AudioSys.setBossBgmTier(bossMusTier);
+      }
     }
   }
 
@@ -2264,6 +2421,10 @@ const Game = (() => {
     spawnQueue = [];
     clearRun = null;
     runEndless = false;
+    bossMusTier = 0;
+    bossMusDelay = 0;
+    comboAtkCd = 0;
+    duoFireTick = [-1, -1];
     if (introTimer) { clearTimeout(introTimer); introTimer = 0; }
     clearEndingTimer();
     $("boss-warn").classList.add("hidden");
@@ -2575,6 +2736,8 @@ const Game = (() => {
       get eagle() { return eagle; },
       get bossWarnTimer() { return bossWarnTimer; },
       get firedBullet() { return firedBullet; },
+      get comboCd() { return comboAtkCd; },
+      get bossMusTier() { return bossMusTier; },
       get menuIdx() { return menuIdx; },
       get pauseIdx() { return pauseIdx; },
       get shopSel() { return shopSel; },

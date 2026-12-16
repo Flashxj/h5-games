@@ -18,8 +18,9 @@ const AudioSys = (() => {
 
   // 经典 FC 音高（近似）
   const N = {
+    C2: 65.41, D2: 73.42, Ds2: 77.78, F2: 87.31, G2: 98.00, Gs2: 103.83, As2: 116.54, B2: 123.47,
     C3: 130.81, Ds3: 155.56, F3: 174.61, G3: 196.00, Gs3: 207.65, As3: 233.08,
-    C4: 261.63, E4: 329.63, G4: 392.00, Gs4: 415.30, As4: 466.16,
+    C4: 261.63, D4: 293.66, Ds4: 311.13, E4: 329.63, F4: 349.23, G4: 392.00, Gs4: 415.30, As4: 466.16, B4: 493.88,
     C5: 523.25, D5: 587.33, Ds5: 622.25, E5: 659.25, F5: 698.46, G5: 783.99,
     Gs5: 830.61, A5: 880.00, As5: 932.33, B5: 987.77, C6: 1046.50,
     D6: 1174.66, Ds6: 1244.51, E6: 1318.51, G6: 1567.98,
@@ -105,12 +106,12 @@ const AudioSys = (() => {
     return buf;
   }
 
-  // 噪声爆发（爆炸/砖块）；可选扫频低通更接近 FC 爆炸
-  function noise(dur, vol, cutoff, bus, sweepTo) {
+  // 噪声爆发（爆炸/砖块）；可选扫频低通更接近 FC 爆炸；when 供 Boss 鼓组按节拍预排
+  function noise(dur, vol, cutoff, bus, sweepTo, when) {
     if (muted) return;
     const c = ac();
     if (!c) return;
-    const t0 = c.currentTime;
+    const t0 = when != null ? when : c.currentTime;
     const buf = noiseBuffer(c, dur);
     const src = c.createBufferSource();
     src.buffer = buf;
@@ -156,6 +157,8 @@ const AudioSys = (() => {
   // ============ 开局军号（只播一次，不循环；经典 FC 行为）============
   function stopBgm() {
     bgmGen++;
+    if (bossTimer) { clearTimeout(bossTimer); bossTimer = 0; }
+    bossTier = 0;
     if (musGate && ctx) {
       try {
         const t = ctx.currentTime;
@@ -234,9 +237,107 @@ const AudioSys = (() => {
     noteOn(gate, "square", N.C6, end + bar + 0.08, 0.36, 0.12);
   }
 
-  // 兼容旧 API：battle = 开局军号一次；menu/boss = 静音（不循环）
-  function startBgm(name) {
+  // ============ Boss 战循环 BGM（血量分层驱动强度）============
+  // 三档强度对应 Boss 血量：满血~2/3 档1（阴沉低音 + 疏旋律）、2/3~1/3 档2（加鼓组提速）、
+  // <1/3 档3（再提速、旋律高八度、鼓点加密）。换档即换曲速，从循环头重进（FC 式「加速」变奏）。
+  // 调度：每次预排一整个 4 小节循环（32 个八分音符步），循环结束前 350ms 用 setTimeout 续排下一轮；
+  // bgmGen 代际号在 stopBgm 递增，续排回调据此作废。
+  let bossTimer = 0;       // 续排 setTimeout 句柄
+  let bossNextTime = 0;    // 已排到的音频时钟位置
+  let bossTier = 0;        // 当前播放档位（0 = 未播）
+
+  // C 小调 4 小节循环（每小节 8 个八分音符步；0 = 休止）
+  const BOSS_BASS = [
+    N.C2, N.C2, N.G2, N.C2, N.C2, N.G2, N.C2, N.G2,          // Cm
+    N.Gs2, N.Gs2, N.Ds3, N.Gs2, N.Gs2, N.Ds3, N.Gs2, N.Ds3,  // Ab
+    N.F2, N.F2, N.C3, N.F2, N.F2, N.C3, N.F2, N.C3,          // Fm
+    N.G2, N.G2, N.D2, N.G2, N.G2, N.D2, N.G2, N.B2,          // G（导音回 C）
+  ];
+  const BOSS_LEAD = [
+    N.C5, 0, 0, N.Ds5, 0, N.D5, N.C5, 0,
+    N.C5, 0, N.Gs4, 0, 0, N.G4, 0, 0,
+    N.F5, 0, N.C5, 0, N.Ds5, 0, N.D5, 0,
+    N.D5, N.Ds5, N.D5, 0, N.G4, 0, N.Gs4, N.B4,
+  ];
+  // 各档参数：八分音符时值 / 低音波形 / 鼓组等级（0 无 / 1 基础 / 2 加密）/ 旋律八度
+  const BOSS_TIERS = [
+    { u: 0.210, bassWave: "triangle", drum: 0, leadOct: 1 },
+    { u: 0.185, bassWave: "square",   drum: 1, leadOct: 1 },
+    { u: 0.158, bassWave: "square",   drum: 2, leadOct: 2 },
+  ];
+
+  function scheduleBossCycle(gate, gen) {
+    if (!ctx) return;
+    const T = BOSS_TIERS[bossTier - 1] || BOSS_TIERS[0];
+    const t0 = bossNextTime;
+    // 静音中不排新音符，但节拍时钟与续排链保持运转（解除静音自动回到拍点）
+    if (!muted) {
+      for (let step = 0; step < 32; step++) {
+        const when = t0 + step * T.u;
+        const b = BOSS_BASS[step];
+        if (b) noteOn(gate, T.bassWave, b, when, T.u * 0.92, 0.15);
+        const l = BOSS_LEAD[step];
+        if (l) noteOn(gate, "square", l * T.leadOct, when, T.u * 0.86, 0.1);
+        // 鼓组（噪声合成，走音乐总线）：kick 小节 0/4 步；档2 奇数步踩镲；档3 加军鼓
+        if (T.drum >= 1) {
+          const s = step % 8;
+          if (s === 0 || s === 4) noise(0.07, 0.2, 150, gate, 50, when);
+          if (T.drum === 1 && (s & 1) === 1) noise(0.03, 0.05, 7000, gate, 0, when);
+          if (T.drum >= 2) {
+            if (s === 2 || s === 6) noise(0.08, 0.13, 1400, gate, 300, when);
+            if ((s & 1) === 1) noise(0.025, 0.06, 8000, gate, 0, when);
+          }
+        }
+      }
+    }
+    bossNextTime = t0 + 32 * T.u;
+    const wait = Math.max(0, (bossNextTime - ctx.currentTime - 0.35) * 1000);
+    bossTimer = setTimeout(() => {
+      bossTimer = 0;
+      if (gen !== bgmGen || !ctx) return; // stopBgm 已掐断
+      scheduleBossCycle(gate, gen);
+    }, wait);
+  }
+
+  function startBossBgm(tier) {
+    stopBgm();
+    const c = ac();
+    if (!c || muted) return;
+    const gate = c.createGain();
+    gate.gain.value = 1;
+    gate.connect(musBus);
+    musGate = gate;
+    bossTier = Math.max(1, Math.min(3, tier | 0 || 1));
+    bossNextTime = c.currentTime + 0.06;
+    scheduleBossCycle(gate, bgmGen);
+  }
+
+  // 血量换档：掐断当前循环，短促镲击过渡后按新档从循环头重进
+  function setBossBgmTier(tier) {
+    tier = Math.max(1, Math.min(3, tier | 0 || 1));
+    if (tier === bossTier) return;
+    if (bossTier === 0) { startBossBgm(tier); return; } // 未在播（暂停恢复等）→ 直接起
+    stopBgm();
+    bossTier = tier;
+    const c = ctx;
+    if (!c) return; // 无上下文：只记档位
+    const t0 = c.currentTime + 0.02;
+    if (!muted) {
+      noise(0.28, 0.2, 3200, musBus, 300, t0);          // 镲击
+      tone("sawtooth", 180, 620, 0.22, 0.1, 0, musBus); // 上行扫频
+    }
+    const gate = c.createGain();
+    gate.gain.value = 1;
+    gate.connect(musBus);
+    musGate = gate;
+    bossNextTime = t0 + 0.24;
+    scheduleBossCycle(gate, bgmGen);
+  }
+
+  // battle = 开局军号一次；boss = Boss 战循环 BGM（tier 可选 1-3）；其余 = 停
+  function startBgm(name, tier) {
     if (name === "battle") playStageFanfare();
+    else if (name === "boss") startBossBgm(tier);
     else stopBgm();
   }
 
@@ -251,6 +352,8 @@ const AudioSys = (() => {
     setVolume(v) { volume = Math.max(0, Math.min(1, +v || 0)); applyVolume(); },
     get volume() { return volume; },
     startBgm, stopBgm,
+    setBossBgmTier,
+    get bossBgmTier() { return bossTier; },
 
     // ---- 基础音效（FC《坦克大战》打击感）----
     // 开火：短促高方波下滑（经典「啵」一声）
@@ -346,6 +449,16 @@ const AudioSys = (() => {
     gameOver: () => jingle([
       [N.C5, 0.18], [N.G4, 0.18], [N.Ds5, 0.18], [N.C4, 0.42],
     ], "square", 0.11),
+
+    // 双人合体攻击：双音上扬汇聚 → 光束轰鸣（P1 金 / P2 青双色音色错开 40ms）
+    fusion: () => {
+      tone("sawtooth", 240, 960, 0.26, 0.11);
+      tone("sawtooth", 285, 1140, 0.26, 0.09, 0.04);
+      noise(0.5, 0.3, 2800, null, 90);
+      tone("square", 150, 38, 0.5, 0.18, 0.14);
+      blip(N.C6, 0.07, 0.1, 0.34);
+      blip(N.G6, 0.09, 0.1, 0.42);
+    },
 
     // ---- Boss 专属音效 ----
     // 登场：低频砸地后接短警报动机（横幅预警仍用 alarm）

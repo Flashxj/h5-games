@@ -76,6 +76,10 @@ const Effects3D = (() => {
       } else if (p.type === "smoke") {
         const sc = (p.size || 4) * (1.2 - a * 0.4) * 0.08;
         sx = sy = sz = sc;
+      } else if (p.type === "beam") {
+        // 双人合体光束：沿列（世界 Z 轴）拉伸的胶囊光柱，随寿命收细
+        const w = (p.w || 0.4) * (1 - (1 - a) * 0.55);
+        sx = w; sy = w * 1.5; sz = p.len || 1;
       } else {
         sx = sy = sz = p.s;
       }
@@ -200,6 +204,23 @@ const Effects3D = (() => {
     function muzzle(x, y) { sparks(x, y, 5, "#ffe8a0", 0.06); }
     function hit(x, y) { sparks(x, y, 6, "#ffd23f", 0.05); }
 
+    // 双人合体光束：亮核 + 光晕双层光柱沿列贯穿（y0..y1 格行），沿线能量环 + 两端迸射
+    function beam(x, y0, y1) {
+      const len = y1 - y0 + 1;
+      const mid = (y0 + y1 + 1) / 2;
+      add({
+        type: "beam", x, y: mid, y3: 0.34, vx: 0, vy: 0, vz: 0,
+        life: 16, max: 16, w: 0.34, len, color: 0xeafff2,
+      });
+      add({
+        type: "beam", x, y: mid, y3: 0.34, vx: 0, vy: 0, vz: 0,
+        life: 26, max: 26, w: 0.78, len: len * 1.04, color: 0x53ffc8,
+      });
+      for (let yy = y0; yy <= y1; yy += 2) ring(x, yy + 0.5, 0.55);
+      sparks(x, y0 + 0.5, 10, "#a5ffe0", 0.1);
+      sparks(x, y1 + 0.5, 10, "#a5ffe0", 0.1);
+    }
+
     function track(x, y) {
       add({
         type: "track", x, y, y3: 0.02,
@@ -276,7 +297,7 @@ const Effects3D = (() => {
     return {
       reset, update, shakeOffset, drawUnder, drawOver,
       sparks, smoke, ring, debris, explosion, muzzle, hit, track, freezeAura,
-      text, score, shake, getTexts, setMaxParticles,
+      beam, text, score, shake, getTexts, setMaxParticles,
     };
   }
 
