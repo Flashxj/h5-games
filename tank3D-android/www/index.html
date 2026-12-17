@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="description" content="坦克大战 3D · Three.js 立体复刻：36 关、Boss（第 4/8/12/16/20/24/28/32/36 关）、主菜单无尽（通关后解锁）、通关结局字幕、双人、头顶血条">
+<meta name="theme-color" content="#1a1610">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='18' fill='%230a0c10'/%3E%3Crect x='18' y='30' width='64' height='46' rx='6' fill='%23e8c93f'/%3E%3Crect x='10' y='26' width='8' height='54' rx='3' fill='%23a8892a'/%3E%3Crect x='82' y='26' width='8' height='54' rx='3' fill='%23a8892a'/%3E%3Crect x='44' y='8' width='12' height='30' rx='3' fill='%23f5f5f5'/%3E%3C/svg%3E">
+<title>坦克大战 3D · TANK BATTLE</title>
+<!-- 零外部资源：不引 Web 字体（Google Fonts 已移除），字体用 style.css 里的系统字体回退 -->
+<link rel="stylesheet" href="style.css">
+<script>
+/* 尽早打触屏标：避免首屏先按桌面布局再跳变；正式 is-touch 仍由 game.js 校正 */
+(function () {
+  var touch = ("ontouchstart" in window) || (navigator.maxTouchPoints > 0);
+  if (touch) document.documentElement.classList.add("is-touch");
+})();
+</script>
+</head>
+<body class="menu-open">
+<!-- menu-open：标题屏整条隐藏顶栏（见 style.css body.menu-open）。
+     必须写在 HTML 里而不是等 Game.init() 再打：Three.js 加载 + 场景构建期间页面已先绘制，
+     否则顶栏会先显示一下再被脚本淡出，看起来像闪了一下。离开菜单时由 hideAllExcept 摘掉 -->
+<div class="page-bg" aria-hidden="true"></div>
+<header class="topbar">
+  <h1 class="logo">坦克大战 3D<span>BATTLE CITY · STEREO</span></h1>
+  <div class="top-right-info">
+    <div class="top-stats">
+      <div class="stat"><span class="stat-label">关卡</span><span class="stat-value" id="hud-stage">-</span></div>
+      <div class="stat"><span class="stat-label">历史最远</span><span class="stat-value" id="hud-best">-</span></div>
+      <div class="stat"><span class="stat-label">难度</span><span class="stat-value" id="hud-diff">标准</span></div>
+    </div>
+    <div class="top-stage-title" id="board-stage-title"></div>
+  </div>
+</header>
+
+<main>
+  <div class="game-layout">
+    <aside class="rail rail-left">
+      <div class="pilot-block p1" id="pilot-p1">
+        <div class="panel panel-pilot p1" id="panel-p1">
+          <div class="panel-head"><i class="tank-chip p1"></i>玩家一</div>
+          <div class="row"><span>得分</span><b id="p1-score">0</b></div>
+          <div class="row"><span>生命</span><b id="p1-lives">5</b></div>
+          <div class="row row-armor"><span>装甲</span><b id="p1-hp">3/3</b></div>
+          <div class="bar mini-hp"><div class="bar-fill hp p1" id="p1-hp-bar"></div></div>
+          <div class="row row-weapon"><span>火力</span><b id="p1-weapon">标准</b></div>
+          <div class="pips" id="p1-pips"><i></i><i></i><i></i><i></i></div>
+        </div>
+        <div class="bag-slots" id="p1-bag" aria-label="P1 道具栏">
+          <i class="bag-slot" id="p1-slot-0"></i>
+          <i class="bag-slot" id="p1-slot-1"></i>
+        </div>
+      </div>
+    </aside>
+
+    <div class="board-wrap" id="board-wrap">
+      <canvas id="board" class="webgl-board"></canvas>
+
+      <div class="board-hud-tr" id="board-hud-tr">
+        <div class="panel panel-radar">
+          <div class="panel-title">敌情 <span id="enemy-count">20</span></div>
+          <div class="bar"><div class="bar-fill" id="enemy-bar"></div></div>
+          <div id="enemy-icons" class="enemy-icons"></div>
+        </div>
+        <div class="panel boss-panel hidden" id="boss-panel">
+          <div class="panel-title danger"><i>⚠</i> <span id="boss-name">BOSS</span></div>
+          <div class="bar boss-bar"><div class="bar-fill hp" id="boss-hp"></div></div>
+          <div class="boss-hp-text" id="boss-hp-text"></div>
+        </div>
+        <div class="combo-chip" id="combo-chip">COMBO x2</div>
+      </div>
+
+      <div id="boss-warn" class="boss-warn hidden"><span id="boss-warn-text">⚠ 重型坦克逼近 ⚠</span></div>
+      <div id="gp-toast" class="gp-toast"></div>
+
+      <div id="ov-menu" class="overlay">
+        <div class="overlay-card menu-card">
+          <div class="menu-brand">
+            <div class="menu-title">坦克大战 3D</div>
+            <div class="menu-sub">立体战场 · 保卫基地</div>
+          </div>
+          <div class="menu-actions">
+            <button class="menu-btn selected" data-mode="0">单人闯关</button>
+            <button class="menu-btn" data-mode="1">局域网合作</button>
+            <button class="menu-btn" data-mode="2">单人 · 选关</button>
+            <button class="menu-btn" id="btn-endless" data-mode="3">无尽模式</button>
+          </div>
+          <div class="menu-meta">
+            <div class="diff-row" id="diff-row">
+              <span class="diff-label">难度</span>
+              <button class="diff-opt" data-diff="easy">简单</button>
+              <button class="diff-opt active" data-diff="normal">标准</button>
+              <button class="diff-opt" data-diff="hard">困难</button>
+            </div>
+            <div class="menu-best">最远抵达 <b id="menu-best">第 1 关</b></div>
+          </div>
+          <div class="menu-help">
+            <!-- 操作说明统一放在底部系统栏（手柄提示并入手柄行），这里只留菜单自身的导航提示，避免同屏重复 -->
+            <div><b>↑ ↓</b> 选择模式　　<b>← →</b> 切换难度　　<b>回车 / A</b> 确认</div>
+          </div>
+        </div>
+      </div>
+
+      <div id="ov-lobby" class="overlay hidden">
+        <div class="overlay-card lobby-card">
+          <h2>局域网合作</h2>
+          <div class="lobby-sub">两台设备连同一 Wi-Fi · 一台创建房间、一台加入 · 本机分别为 P1 / P2</div>
+          <div class="lobby-actions">
+            <button id="btn-host" class="btn primary big">创建房间（本机 = 房主 P1）</button>
+            <button id="btn-join" class="btn big">加入房间（本机 = 客机 P2）</button>
+            <div class="lobby-hostbox hidden" id="lobby-hostbox">
+              <div class="lobby-row"><span>房间地址</span><b id="lobby-host-addr">—</b></div>
+              <div class="lobby-hint">同 Wi-Fi 的设备会自动发现房间；也可让对方手动输入上面的地址</div>
+            </div>
+            <div class="lobby-joinbox hidden" id="lobby-joinbox">
+              <div class="lobby-row">
+                <span>房主地址</span>
+                <input id="lobby-addr-input" class="lobby-input" type="text" inputmode="url" placeholder="ws://192.168.x.x:8765" autocomplete="off" />
+              </div>
+              <button id="btn-connect" class="btn primary big">连接</button>
+              <div class="lobby-hint" id="lobby-discover-hint">正在搜索同网房间…（也可直接手输地址）</div>
+            </div>
+          </div>
+          <div class="lobby-status" id="lobby-status">提示：单机玩法不变，本模式为局域网双机对战 AI</div>
+          <div class="lobby-actions">
+            <button id="btn-lobby-back" class="btn">返回菜单</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="ov-stages" class="overlay hidden">
+        <div class="overlay-card stages-card">
+          <h2 id="stages-title">选择关卡</h2>
+          <div class="stage-sub" id="stage-best"></div>
+          <div id="stage-grid" class="stage-grid"></div>
+          <div class="stage-hint">↑ ↓ ← → 选择 · 回车 / A 确认 · Esc / B 返回</div>
+        </div>
+      </div>
+
+        <div id="ov-shop" class="overlay hidden">
+          <div class="overlay-card shop-card">
+            <h2>战前补给</h2>
+            <div class="shop-panels" id="shop-panels"></div>
+            <div class="shop-hint" id="shop-hint">P1 WASD·空格购买 · Esc 开战</div>
+            <button id="btn-shop-go" class="btn primary big">开战 →</button>
+          </div>
+        </div>
+
+      <div id="ov-intro" class="overlay thin hidden">
+        <div class="stage-banner">
+          <div class="banner-stage" id="banner-stage">第 1 关</div>
+          <div class="banner-name" id="intro-name">经典演武场</div>
+          <div class="banner-sub" id="intro-sub">CLASSIC YARD</div>
+        </div>
+      </div>
+
+      <div id="ov-pause" class="overlay hidden">
+        <div class="overlay-card">
+          <h2>已暂停</h2>
+          <button id="btn-resume" class="btn primary big">继续游戏</button>
+          <button id="btn-restart" class="btn">重新本关</button>
+          <button id="btn-quit" class="btn">返回菜单</button>
+        </div>
+      </div>
+
+      <div id="ov-clear" class="overlay hidden">
+        <div class="overlay-card clear-card" id="clear-card">
+          <h2 class="clear-h2">过关</h2>
+          <div class="clear-sub" id="clear-sub"></div>
+          <div id="clear-stats" class="clear-stats"></div>
+          <div id="clear-special" class="clear-special hidden"></div>
+          <button id="btn-next" class="btn primary big hidden">下一关 →</button>
+        </div>
+      </div>
+
+      <div id="ov-ending" class="overlay hidden">
+        <div class="overlay-card ending-card">
+          <h2 id="ending-title">硝烟散去</h2>
+          <p id="ending-body">第三十六道防线守住了。基地的老鹰还在。</p>
+          <div class="ending-hint">回车 / 点击 继续</div>
+        </div>
+      </div>
+
+      <div id="ov-over" class="overlay hidden">
+        <div class="overlay-card">
+          <div class="over-title" id="over-title">GAME OVER</div>
+          <div class="over-reason" id="over-reason"></div>
+          <div id="over-stats" class="clear-stats"></div>
+          <div id="over-rank" class="over-rank"></div>
+          <button id="btn-retry" class="btn primary big">重试本关</button>
+          <button id="btn-back" class="btn">返回菜单</button>
+        </div>
+      </div>
+    </div>
+
+    <aside class="rail rail-right">
+      <div class="pilot-block p2" id="pilot-p2">
+        <div class="panel panel-pilot p2" id="panel-p2">
+          <div class="panel-head"><i class="tank-chip p2"></i>玩家二</div>
+          <div class="row"><span>得分</span><b id="p2-score">-</b></div>
+          <div class="row"><span>生命</span><b id="p2-lives">-</b></div>
+          <div class="row row-armor"><span>装甲</span><b id="p2-hp">-</b></div>
+          <div class="bar mini-hp"><div class="bar-fill hp p2" id="p2-hp-bar"></div></div>
+          <div class="row row-weapon"><span>火力</span><b id="p2-weapon">-</b></div>
+          <div class="pips" id="p2-pips"><i></i><i></i><i></i><i></i></div>
+        </div>
+        <div class="bag-slots" id="p2-bag" aria-label="P2 道具栏">
+          <i class="bag-slot" id="p2-slot-0"></i>
+          <i class="bag-slot" id="p2-slot-1"></i>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 触控：放在 board 外，手机横屏时落在左右侧栏，不挡战场 -->
+    <div id="touch-ui" class="touch-ui hidden">
+      <div id="tc-pad" class="tc-pad"><div id="tc-stick" class="tc-stick"></div></div>
+      <button id="tc-fire" class="tc-fire" type="button">FIRE</button>
+      <button id="tc-item" class="tc-item" type="button">道具</button>
+      <button id="tc-pause" class="tc-pause" type="button">II</button>
+    </div>
+  </div>
+
+  <div class="sys-bar">
+    <div class="panel panel-sys">
+      <div class="ctl"><span>P1</span><em>WASD · 空格 · F</em></div>
+      <div class="ctl"><span>P2</span><em>方向键 · 回车 · 0</em></div>
+      <div class="ctl"><span>道具</span><em>F / 0 · 手柄 LB</em></div>
+      <div class="ctl"><span>合体</span><em>双人同列同时开火 → 贯穿光束</em></div>
+      <div class="ctl"><span>系统</span><em>P 暂停 · M 静音</em></div>
+      <div class="ctl hidden" id="gp-ctl"><span>手柄</span><em id="gp-ctl-text">已连接</em></div>
+      <div class="ctl vol-ctl"><span>音量</span><input type="range" id="vol-slider" min="0" max="100" step="1" value="80"></div>
+    </div>
+    <div class="actions">
+      <button id="btn-pause" class="btn">暂停</button>
+      <button id="btn-home" class="btn">菜单</button>
+      <button id="btn-mute" class="btn" title="音效开关">音效</button>
+    </div>
+  </div>
+</main>
+
+<script src="lib/three.min.js"></script>
+<script src="js/config.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/entities.js"></script>
+<script src="js/gamepad.js"></script>
+<script src="js/net.js"></script>
+<script src="js/game.js"></script>
+<script src="js/tanks3d.js"></script>
+<script src="js/effects3d.js"></script>
+<script src="js/hud3d.js"></script>
+<script src="js/scene.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+{
+  "name": "tank3d-android",
+  "version": "1.0.0",
+  "private": true,
+  "description": "坦克大战 3D · Android 局域网合作版（Capacitor + WebView）",
+  "scripts": {
+    "test": "node smoke-test.js",
+    "sync": "cap sync android",
+    "open:android": "cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/core": "^6.2.0",
+    "lan-host": "file:plugins/lan-host"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.0"
+  }
+}

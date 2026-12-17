@@ -1,0 +1,13 @@
+{
+  "name": "lan-host",
+  "version": "1.0.0",
+  "private": true,
+  "description": "局域网 WebSocket 服务 / 客户端 + NSD 发现（Capacitor 插件）",
+  "main": "src/index.js",
+  "types": "src/definitions.ts",
+  "capacitor": {
+    "android": {
+      "src": "android"
+    }
+  }
+}

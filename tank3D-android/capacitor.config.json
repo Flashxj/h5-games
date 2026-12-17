@@ -1,0 +1,12 @@
+{
+  "appId": "com.h5games.tank3d",
+  "appName": "坦克大战 3D",
+  "webDir": "www",
+  "backgroundColor": "#14110c",
+  "android": {
+    "allowMixedContent": false
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}
