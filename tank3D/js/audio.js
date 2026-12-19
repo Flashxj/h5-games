@@ -435,6 +435,14 @@ const AudioSys = (() => {
       tone("square", 200, 90, 0.08, 0.1);
     },
     enrage: () => jingle([[N.Gs4, 0.08], [N.C5, 0.08], [N.Ds5, 0.1], [N.Gs5, 0.14]], "square", 0.1),
+    turretDeploy: () => {
+      tone("square", 180, 420, 0.12, 0.08);
+      blip(N.G4, 0.05, 0.07, 0.04);
+    },
+    turretDown: () => {
+      noise(0.14, 0.12, 900, null, 200);
+      tone("square", 240, 70, 0.12, 0.08);
+    },
     // FC 结算：每数到一辆响一声短方波
     tallyTick: () => blip(N.A5, 0.03, 0.07),
     // 一行数完的确认音，比计数嘀声略低

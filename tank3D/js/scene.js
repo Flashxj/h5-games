@@ -982,6 +982,9 @@ const Scene3D = (() => {
 
     // ---- 实体 ----
     const tankPool = new Map();
+    const turretPool = new Map();
+    const minePool = [];
+    let turretIdSeq = 1;
     const heliPool = new Map();   // 玩家直升机形态模型（按坦克实体键缓存；变身时与坦克模型并存，只隐藏不销毁）
     const heliAimPool = [];       // 直升机贴地瞄准点池（沿朝向标出真实弹道线；常驻复用，不进 sweepInactive）
     const heliAimGeo = new THREE.CircleGeometry(0.1, 10);
@@ -1102,6 +1105,8 @@ const Scene3D = (() => {
     const activePuKeys = new Set();
 
     const pendingTanks = [];
+    const pendingTurrets = [];
+    const pendingMines = [];
     const pendingBullets = [];
     const pendingPowerups = [];
     let pendingEagle = null;
@@ -1111,8 +1116,15 @@ const Scene3D = (() => {
 
     function queueTank(ent, opt) { pendingTanks.push({ ent, opt }); }
 
+    function turretKey(u) {
+      if (!u._meshId) u._meshId = "u" + (turretIdSeq++);
+      return u._meshId;
+    }
+
     function beginEntityPass() {
       pendingTanks.length = 0;
+      pendingTurrets.length = 0;
+      pendingMines.length = 0;
       pendingBullets.length = 0;
       pendingPowerups.length = 0;
       pendingEagle = null;
@@ -1124,6 +1136,8 @@ const Scene3D = (() => {
       // 瞄准点列同策略——菜单态只跑 beginEntityPass 不跑 flush，靠这里收干净防残留
       heliPool.forEach((m) => { m.visible = false; });
       for (let i = 0; i < heliAimPool.length; i++) heliAimPool[i].visible = false;
+      turretPool.forEach((m) => { m.visible = false; });
+      for (let i = 0; i < minePool.length; i++) minePool[i].visible = false;
     }
 
     // 草丛格位图：game 每帧传入同一个 grass 数组（关卡内不再变动），
@@ -1338,6 +1352,66 @@ const Scene3D = (() => {
       }
 
       sweepInactive();
+
+      const liveTurretKeys = new Set();
+      for (let i = 0; i < pendingTurrets.length; i++) {
+        const ent = pendingTurrets[i].ent;
+        const opt = pendingTurrets[i].opt || {};
+        const key = turretKey(ent);
+        liveTurretKeys.add(key);
+        let mesh = turretPool.get(key);
+        if (!mesh) {
+          mesh = Tanks3D.makeTurretMesh();
+          entityRoot.add(mesh);
+          turretPool.set(key, mesh);
+        }
+        const blinkOn = ((animT * 12) | 0) % 2 === 0;
+        mesh.visible = !opt.spawn || blinkOn;
+        mesh.position.set(ent.cx + 0.5, 0, ent.cy + 0.5);
+        const head = mesh.userData.head;
+        if (head) head.rotation.y = Tanks3D.yawFromDir(ent.dir);
+        const flashing = !!opt.flash;
+        if (mesh.userData._flashing !== flashing) {
+          mesh.userData._flashing = flashing;
+          const list = mesh.userData.flashMats || [];
+          for (let f = 0; f < list.length; f++) {
+            const o = list[f];
+            if (!o.material || !o.material.emissive) continue;
+            if (flashing) {
+              o.material.emissive.setHex(0xffffff);
+              o.material.emissiveIntensity = 0.9;
+            } else if (o.userData.baseEmissive !== undefined) {
+              o.material.emissive.setHex(o.userData.baseEmissive);
+              o.material.emissiveIntensity = o.userData.baseEmissiveIntensity;
+            }
+          }
+        }
+        if (opt.freeze) mesh.rotation.y += 0.02;
+        else mesh.rotation.y = 0;
+        hud.syncTankBar(key, mesh, ent.maxHp > 0 ? ent.hp / ent.maxHp : 1, "enemy", 1.15);
+      }
+      turretPool.forEach((mesh, key) => {
+        if (liveTurretKeys.has(key)) return;
+        mesh.visible = false;
+        hud.hideBar(key);
+      });
+
+      while (minePool.length < pendingMines.length) {
+        const m = Tanks3D.makeMineMesh();
+        entityRoot.add(m);
+        minePool.push(m);
+      }
+      for (let i = 0; i < minePool.length; i++) {
+        const mesh = minePool[i];
+        if (i >= pendingMines.length) { mesh.visible = false; continue; }
+        const mine = pendingMines[i];
+        mesh.visible = ((animT * 10) | 0) % 2 === 0 || mine.life > 90;
+        mesh.position.set(mine.cx + 0.5, 0, mine.cy + 0.5);
+        const lamp = mesh.userData.lamp;
+        if (lamp && lamp.material && lamp.material.emissive) {
+          lamp.material.emissiveIntensity = 0.45 + 0.55 * Math.abs(Math.sin(animT * 8));
+        }
+      }
 
       placeHeliAim(); // 直升机瞄准点列（在坦克循环里收集完毕；无直升机时全部隐藏）
 
@@ -1556,6 +1630,8 @@ const Scene3D = (() => {
       drawTerrain() {},
       drawTile() {},
       drawTankEntity(ent, opt) { queueTank(ent, opt || {}); },
+      drawTurret(ent, opt) { pendingTurrets.push({ ent, opt: opt || {} }); },
+      drawMine(ent) { pendingMines.push(ent); },
       drawTank(kind, dir, frame, cx, cy, opt) {
         queueTank({
           kind, dir, frame, cx, cy,

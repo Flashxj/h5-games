@@ -227,6 +227,7 @@ canvas.webgl-board.ready { opacity: 1; }
 }
 
 .fx-float {
+  line-height: 1.2;
   font-weight: 800;
   font-size: 12px;
   text-shadow: 0 1px 3px #000, 0 0 8px rgba(0, 0, 0, 0.6);
@@ -248,7 +249,7 @@ canvas.webgl-board.ready { opacity: 1; }
     --board-max-w: 96vw;
   }
   .pilot-block, .sys-bar { width: min(96vw, 640px); }
-  .board-hud-tr { width: min(42%, 160px); }
+  .board-hud-tr { width: min(46%, 168px); }
 }
 
 /* ===== 地图左右对称玩家 HUD ===== */
@@ -267,11 +268,13 @@ canvas.webgl-board.ready { opacity: 1; }
   top: 10px;
   right: 10px;
   z-index: 5;
-  width: 150px;
+  width: 168px;
   display: flex;
   flex-direction: column;
   gap: 8px;
   pointer-events: none;
+  /* 战场 .board-wrap 为贴齐画布把 line-height 收成 0，HUD 文字必须自己恢复行高，否则标题/阶段/血量会叠在一起 */
+  line-height: 1.35;
 }
 .board-hud-tr .panel {
   pointer-events: auto;
@@ -456,6 +459,7 @@ canvas.webgl-board.ready { opacity: 1; }
   z-index: 8;
   text-align: center;
   pointer-events: none;
+  line-height: 1.3;
 }
 .boss-warn span {
   display: inline-block;
@@ -892,6 +896,23 @@ canvas.webgl-board.ready { opacity: 1; }
   border-color: rgba(255, 82, 82, 0.35);
   background: linear-gradient(165deg, rgba(55, 22, 20, 0.95), rgba(22, 10, 10, 0.94));
 }
+.boss-panel .panel-title {
+  align-items: flex-start;
+  margin-bottom: 4px;
+}
+.boss-panel .panel-title span {
+  min-width: 0;
+  flex: 1;
+  line-height: 1.25;
+  white-space: normal;
+}
+.boss-phase {
+  font-size: 0.72rem;
+  letter-spacing: 1px;
+  line-height: 1.3;
+  color: #ffb0a4;
+  margin: 0 0 6px;
+}
 .boss-panel::before {
   content: "";
   position: absolute;
@@ -936,7 +957,7 @@ canvas.webgl-board.ready { opacity: 1; }
 }
 .bar-fill.hp { background: linear-gradient(90deg, #8f2020, #ff5252, #ffb040); }
 .boss-bar { height: 9px; border-color: rgba(255, 82, 82, 0.25); }
-.boss-hp-text { font-size: 0.64rem; color: var(--dim); text-align: right; font-variant-numeric: tabular-nums; }
+.boss-hp-text { font-size: 0.64rem; color: var(--dim); text-align: right; font-variant-numeric: tabular-nums; line-height: 1.3; margin-top: 2px; }
 
 .enemy-icons { display: flex; flex-wrap: wrap; gap: 4px; }
 .enemy-icons i {
@@ -1001,6 +1022,7 @@ canvas.webgl-board.ready { opacity: 1; }
 .combo-chip {
   display: none;
   text-align: center;
+  line-height: 1.3;
   font-family: var(--font-display);
   font-size: 0.78rem;
   font-weight: 800;
@@ -1067,6 +1089,7 @@ canvas.webgl-board.ready { opacity: 1; }
   position: absolute;
   top: 20px;
   left: 50%;
+  line-height: 1.3;
   transform: translateX(-50%) translateY(-6px);
   z-index: 9;
   padding: 8px 18px;

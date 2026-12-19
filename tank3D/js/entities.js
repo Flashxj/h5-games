@@ -187,6 +187,52 @@ const POWERUP_KINDS = [
   "boot", "heal", "emp", "heli", "rapid", "ship",
 ];
 
+// Boss 关固定炮台：占 1 格、可被玩家击毁，子弹挂在自己的 bullets 上
+class Turret {
+  constructor(cx, cy) {
+    this.kind = "turret";
+    this.cx = cx;
+    this.cy = cy;
+    this.dir = 2;
+    this.size = 1;
+    this.alive = true;
+    this.hp = CFG.TURRET_HP || 4;
+    this.maxHp = this.hp;
+    this.spawnFx = 24;
+    this.hitFlash = 0;
+    this.cooldown = 36;
+    this.turnT = 0;
+    this.bullets = [];
+    this._meshId = null;
+  }
+
+  fire(speed) {
+    if (!this.alive || this.cooldown > 0 || this.spawnFx > 0) return false;
+    let mine = 0;
+    for (let i = 0; i < this.bullets.length; i++) if (!this.bullets[i].dead) mine++;
+    if (mine >= 2) return false;
+    const d = DIRS[this.dir];
+    const ox = this.cx + 0.5 + d.x * 0.52;
+    const oy = this.cy + 0.5 + d.y * 0.52;
+    this.bullets.push(new Bullet(ox, oy, this.dir, speed, "enemy", 1));
+    this.cooldown = 8;
+    AudioSys.enemyFire();
+    FX.muzzle(ox, oy, this.dir);
+    return true;
+  }
+
+  updateBullets() {
+    const bs = this.bullets;
+    for (let i = 0; i < bs.length; i++) bs[i].update();
+    let alive = 0;
+    for (let i = 0; i < bs.length; i++) if (!bs[i].dead) bs[alive++] = bs[i];
+    bs.length = alive;
+    if (this.cooldown > 0) this.cooldown--;
+    if (this.hitFlash > 0) this.hitFlash--;
+    if (this.spawnFx > 0) this.spawnFx--;
+  }
+}
+
 class Powerup {
   constructor(kind, cx, cy) {
     this.kind = kind;

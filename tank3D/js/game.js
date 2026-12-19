@@ -11,6 +11,8 @@ const Game = (() => {
   let players = [];
   let enemies = [];
   let boss = null;
+  let turrets = [];             // Boss 关固定炮台（不进 enemies，避免被当成杂兵）
+  let mines = [];               // 召唤型后期布雷
   let powerups = [];
   let spawnQueue = [];
   let spawnTimer = 0;
@@ -55,6 +57,9 @@ const Game = (() => {
   // Boss 战 BGM：血量分层驱动（1 = 满血~2/3 · 2 = 2/3~1/3 · 3 = <1/3），0 = 停
   let bossMusTier = 0;
   let bossMusDelay = 0;         // Boss 登场后起乐倒计时（登场音效让路）
+  let bossFight = null;         // 本关编制（bossFightOf）
+  let bossDeployed = 1;         // 已落地的阶段编制（1 = 尚未刷炮台）
+  let bossDeployWait = false;   // 冲刺中延后刷炮台，避免刷进冲锋路径
 
   // 难度选择（菜单 ←→ 切换，localStorage 持久化）
   const DIFF_KEYS = ["easy", "normal", "hard"];
@@ -69,6 +74,7 @@ const Game = (() => {
   const WEAPON_NAMES = ["标准", "速射", "双发", "穿甲"];
   const TYPE_NAMES = { 1: "轻型", 2: "快速", 3: "重炮", 4: "装甲" };
   const BOSS_KIND_NAMES = ["冲撞型", "召唤型", "弹幕型"];
+  const BOSS_PHASE_NAMES = ["", "一层 · 本体战", "二层 · 炮台就位", "三层 · 决战"];
   const BOSS_WARN_TEXT = [
     "⚠ 冲锋重坦逼近 ⚠", "⚠ 召唤要塞逼近 ⚠", "⚠ 弹幕君主逼近 ⚠",
   ];
@@ -275,6 +281,11 @@ const Game = (() => {
     buildMap(n);
     enemies = [];
     boss = null;
+    turrets = [];
+    mines = [];
+    bossFight = isBossStage(n) ? bossFightOf(n) : null;
+    bossDeployed = 1;
+    bossDeployWait = false;
     bossDefeated = !isBossStage(n);
     bossKiller = 0;
     powerups = [];
@@ -593,8 +604,15 @@ const Game = (() => {
     e.bossSummonTimer = 260;
     // 弹幕型：旋转弹幕
     e.bossRingTimer = 200; e.spiralT = 0; e.spiralDir = 0;
+    e.phase = 1;
+    e.chargeRepeat = false;
     enemies.push(e);
     boss = e;
+    bossFight = bossFightOf(stage);
+    bossDeployed = 1;
+    bossDeployWait = false;
+    turrets = [];
+    mines = [];
     FX.explosion(13, 2, true, "#c04a55");
     AudioSys.bossAppear();
     bossMusTier = 1;
@@ -681,6 +699,14 @@ const Game = (() => {
       }
     }
     if (smashed) AudioSys.brick();
+    // 冲锋碾碎路径上的炮台
+    for (let i = 0; i < turrets.length; i++) {
+      const u = turrets[i];
+      if (!u.alive) continue;
+      if (nx < u.cx + 1 && nx + 2 > u.cx && ny < u.cy + 1 && ny + 2 > u.cy) {
+        destroyTurret(u, 0);
+      }
+    }
     e.cx = nx; e.cy = ny;
     e.frame++;
     return true;
@@ -688,8 +714,9 @@ const Game = (() => {
 
   function bossAI(e) {
     if (e.spawnFx > 0) return;
-    const enraged = e.phase === 2;
+    const enraged = e.phase >= 3;
     const kind = e.bossKind || 0;
+    const extras = (bossFight && bossFight.extras) || [];
 
     // ---- 冲撞状态机（冲撞型）----
     if (kind === 0) {
@@ -716,8 +743,22 @@ const Game = (() => {
           if (Math.abs(p.cx - e.cx) < 1.4 && Math.abs(p.cy - e.cy) < 1.4) killPlayer(p);
         }
         if (!ok || e.chargeT <= 0) {
+          // 后期冲撞：第一次冲刺结束后立刻接第二次短预警
+          if (enraged && extras.indexOf("doubleCharge") >= 0 && !e.chargeRepeat) {
+            e.chargeRepeat = true;
+            const tgt2 = nearestPlayer(e) || eagle;
+            e.chargeDir = dirToward(e, tgt2.cx, tgt2.cy, 2);
+            e.dir = e.chargeDir;
+            e.chargeState = 1;
+            e.chargeT = 28;
+            AudioSys.chargeWarn();
+            FX.text(e.cx + 1, e.cy - 0.6, "!!", "#ff6050", 14);
+            return;
+          }
+          e.chargeRepeat = false;
           e.chargeState = 0;
           e.bossChargeTimer = enraged ? 260 : 380;
+          flushBossDeploy();
         }
         return;
       }
@@ -765,7 +806,8 @@ const Game = (() => {
       // 召唤型：定期召唤增援
       e.bossSummonTimer--;
       if (e.bossSummonTimer <= 0) {
-        e.bossSummonTimer = enraged ? 400 : 580;
+        const boosted = enraged && extras.indexOf("summonBoost") >= 0;
+        e.bossSummonTimer = boosted ? 280 : (enraged ? 400 : 580);
         if (enemies.length < CFG.MAX_ON_FIELD + 3) {
           const lanes = [8, 12, 16].filter(l => tanksAt(l, 1).length === 0);
           let n = 0;
@@ -801,7 +843,10 @@ const Game = (() => {
         const every = enraged ? 8 : 10;
         if (e.spiralT % every === 0) {
           const k = e.spiralDir++ % 8;
-          e.fireRing(CFG.BULLET_SPEED * 0.55 * diff.bullet, [k, (k + 4) % 8], 1);
+          const dirs = (enraged && extras.indexOf("ring4") >= 0)
+            ? [k, (k + 2) % 8, (k + 4) % 8, (k + 6) % 8]
+            : [k, (k + 4) % 8];
+          e.fireRing(CFG.BULLET_SPEED * 0.55 * diff.bullet, dirs, 1);
           FX.ring(e.cx + 1, e.cy + 1, 0.5);
         }
       }
@@ -822,6 +867,13 @@ const Game = (() => {
         if (t === 1 || t === 2 || t === 6 || t === 9) return false;
         if (t === 3 && !(tank.isPlayer() && tank.ship)) return false; // 轮船：玩家可渡水
       }
+    }
+    for (let i = 0; i < turrets.length; i++) {
+      const u = turrets[i];
+      if (!u.alive) continue;
+      const dx = (nx + s / 2) - (u.cx + 0.5);
+      const dy = (ny + s / 2) - (u.cy + 0.5);
+      if (Math.abs(dx) < (s + 1) / 2 - 0.08 && Math.abs(dy) < (s + 1) / 2 - 0.08) return false;
     }
     for (const o of allTanks()) {
       if (o === tank || !o.alive || o.heliT > 0) continue; // 飞行中的直升机在空中，不占地面
@@ -846,7 +898,12 @@ const Game = (() => {
 
   function tanksAt(cx, cy) {
     // 飞行中的直升机不算占位：敌人可从其下方出生 / 被召唤
-    return allTanks().filter(t => t.alive && !(t.heliT > 0) && Math.abs(t.cx - cx) < 1 && Math.abs(t.cy - cy) < 1);
+    const hit = allTanks().filter(t => t.alive && !(t.heliT > 0) && Math.abs(t.cx - cx) < 1 && Math.abs(t.cy - cy) < 1);
+    for (let i = 0; i < turrets.length; i++) {
+      const u = turrets[i];
+      if (u.alive && Math.abs(u.cx - cx) < 1 && Math.abs(u.cy - cy) < 1) hit.push(u);
+    }
+    return hit;
   }
 
   function attemptMove(tank, d, speed) {
@@ -995,6 +1052,217 @@ const Game = (() => {
     FX.text(lx + 0.5, ly, "落地", "#ffd23f", 11);
   }
 
+  function bossExtra(name) {
+    return !!(bossFight && bossFight.extras && bossFight.extras.indexOf(name) >= 0);
+  }
+
+  function turretCellFree(x, y) {
+    if (x < 1 || y < 1 || x >= CFG.COLS - 1 || y >= CFG.ROWS - 1) return false;
+    const t = map[y] && map[y][x];
+    if (t !== 0 && t !== 4 && t !== 5) return false;
+    if (x >= eagle.cx - 1 && x <= eagle.cx + 2 && y >= eagle.cy - 1 && y <= eagle.cy + 1) return false;
+    if (y <= 3 && x >= 11 && x <= 14) return false; // Boss 出生净空
+    for (let i = 0; i < turrets.length; i++) {
+      if (turrets[i].alive && turrets[i].cx === x && turrets[i].cy === y) return false;
+    }
+    for (const o of allTanks()) {
+      if (!o.alive || o.heliT > 0) continue;
+      const s = o.size || 1;
+      if (x >= Math.floor(o.cx) && x < Math.ceil(o.cx + s) && y >= Math.floor(o.cy) && y < Math.ceil(o.cy + s)) return false;
+    }
+    return true;
+  }
+
+  // 首选格被占时，从近到远找可放炮台的空地
+  function findTurretCell(px, py) {
+    if (turretCellFree(px, py)) return [px, py];
+    for (let r = 1; r <= 6; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          if (turretCellFree(px + dx, py + dy)) return [px + dx, py + dy];
+        }
+      }
+    }
+    return null;
+  }
+
+  function spawnTurrets(spots) {
+    if (!spots || !spots.length) return;
+    let n = 0;
+    for (let i = 0; i < spots.length; i++) {
+      const cell = findTurretCell(spots[i][0], spots[i][1]);
+      if (!cell) continue;
+      const u = new Turret(cell[0], cell[1]);
+      turrets.push(u);
+      FX.explosion(cell[0] + 0.5, cell[1] + 0.5, false, "#c04a55");
+      n++;
+    }
+    if (n > 0) {
+      AudioSys.turretDeploy();
+      FX.text(13, 4, "炮台就位", "#ff9a80", 13);
+    }
+  }
+
+  function destroyTurret(u, pIdx) {
+    if (!u || !u.alive) return;
+    u.alive = false;
+    u.hp = 0;
+    FX.explosion(u.cx + 0.5, u.cy + 0.5, true, "#c04a55");
+    AudioSys.turretDown();
+    if (pIdx) {
+      const p = players[pIdx - 1];
+      if (p) {
+        const pts = CFG.TURRET_SCORE || 200;
+        p.score += pts;
+        FX.score(u.cx + 0.5, u.cy + 0.5, pts);
+      }
+    }
+    syncHud();
+  }
+
+  function wipeTurrets() {
+    for (let i = 0; i < turrets.length; i++) {
+      if (turrets[i].alive) destroyTurret(turrets[i], 0);
+    }
+    mines.length = 0;
+  }
+
+  function hitTurret(u, b) {
+    if (!u.alive || u.spawnFx > 0) return;
+    u.hp -= b.power >= 2 ? 2 : 1;
+    u.hitFlash = 5;
+    FX.hit(b.x, b.y);
+    AudioSys.hit();
+    if (u.hp <= 0) destroyTurret(u, b.owner === "player" ? ownerIdx(b) : 0);
+  }
+
+  function spawnMines() {
+    const spots = [];
+    for (let i = 0; i < turrets.length && spots.length < 2; i++) {
+      const u = turrets[i];
+      if (!u.alive) continue;
+      const cand = [[u.cx + 1, u.cy], [u.cx - 1, u.cy], [u.cx, u.cy + 1], [u.cx, u.cy - 1]];
+      for (let k = 0; k < cand.length && spots.length < 2; k++) {
+        const x = cand[k][0], y = cand[k][1];
+        if (!turretCellFree(x, y)) continue;
+        let used = false;
+        for (let m = 0; m < mines.length; m++) if (mines[m].cx === x && mines[m].cy === y) used = true;
+        if (used) continue;
+        spots.push([x, y]);
+      }
+    }
+    for (let i = 0; i < spots.length; i++) {
+      mines.push({ cx: spots[i][0], cy: spots[i][1], life: CFG.MINE_LIFE || 480 });
+      FX.ring(spots[i][0] + 0.5, spots[i][1] + 0.5, 0.45);
+    }
+    if (spots.length) FX.text(13, 5, "地雷!", "#ffb347", 12);
+  }
+
+  function volleyTurrets() {
+    const spd = CFG.BULLET_SPEED * 0.7 * diff.bullet;
+    for (let i = 0; i < turrets.length; i++) {
+      const u = turrets[i];
+      if (!u.alive) continue;
+      u.cooldown = 0;
+      u.spawnFx = 0;
+      const tgt = nearestPlayer(u);
+      if (tgt) u.dir = dirToward(u, tgt.cx, tgt.cy, 1);
+      if (u.fire(spd)) u.cooldown = (boss && boss.phase >= 3) ? (CFG.TURRET_FIRE_P3 || 58) : (CFG.TURRET_FIRE_P2 || 96);
+    }
+  }
+
+  function onEnterBossPhase(phase) {
+    if (phase === 2) {
+      spawnTurrets(bossFight && bossFight.turrets2);
+    } else if (phase === 3) {
+      if (boss) {
+        FX.text(boss.cx + 1, boss.cy, "狂暴模式!", "#ff6050", 13);
+        FX.explosion(boss.cx + 1, boss.cy + 1, false, "#ff6050");
+      }
+      AudioSys.enrage();
+      GamepadInput.rumble("all", 350, 0.5, 1);
+      if (bossExtra("mines")) spawnMines();
+      if (bossExtra("volley")) volleyTurrets();
+    }
+  }
+
+  function flushBossDeploy() {
+    if (!boss || !boss.alive || boss.dying > 0) return;
+    if (boss.chargeState === 1 || boss.chargeState === 2) {
+      bossDeployWait = true;
+      return;
+    }
+    bossDeployWait = false;
+    while (bossDeployed < boss.phase) {
+      bossDeployed++;
+      onEnterBossPhase(bossDeployed);
+    }
+  }
+
+  function syncBossPhase(t) {
+    if (!t || t.hp <= 0) return;
+    const r = t.hp / t.maxHp;
+    const want = r <= (CFG.BOSS_PHASE3_HP || 1 / 3) ? 3 : r <= (CFG.BOSS_PHASE2_HP || 2 / 3) ? 2 : 1;
+    if (want > t.phase) t.phase = want;
+    flushBossDeploy();
+  }
+
+  function updateTurrets() {
+    const gap = (boss && boss.phase >= 3) ? (CFG.TURRET_FIRE_P3 || 58) : (CFG.TURRET_FIRE_P2 || 96);
+    const spd = CFG.BULLET_SPEED * 0.72 * diff.bullet;
+    for (let i = 0; i < turrets.length; i++) {
+      const u = turrets[i];
+      if (u.alive && u.spawnFx <= 0 && freezeTimer <= 0) {
+        u.turnT--;
+        if (u.turnT <= 0) {
+          u.turnT = CFG.TURRET_TURN || 8;
+          const tgt = nearestPlayer(u);
+          if (tgt) u.dir = dirToward(u, tgt.cx, tgt.cy, 1);
+        }
+        if (u.cooldown <= 0) {
+          if (u.fire(spd)) u.cooldown = gap;
+        }
+      }
+      u.updateBullets();
+    }
+    let alive = 0;
+    for (let i = 0; i < turrets.length; i++) {
+      const u = turrets[i];
+      if (u.alive || u.bullets.length > 0) turrets[alive++] = u;
+    }
+    turrets.length = alive;
+  }
+
+  function updateMines() {
+    for (let i = 0; i < mines.length; i++) {
+      const m = mines[i];
+      m.life--;
+      if (m.life <= 0) {
+        FX.explosion(m.cx + 0.5, m.cy + 0.5, false, "#ffb347");
+        mines[i] = null;
+        continue;
+      }
+      for (let p = 0; p < players.length; p++) {
+        const pl = players[p];
+        if (!pl || !pl.alive || pl.shield > 0 || pl.heliT > 0 || pl.spawnFx > 0) continue;
+        if (pl.cx < m.cx + 1 && pl.cx + 1 > m.cx && pl.cy < m.cy + 1 && pl.cy + 1 > m.cy) {
+          pl.hp -= CFG.MINE_DMG || 1;
+          pl.hitFlash = 5;
+          FX.explosion(m.cx + 0.5, m.cy + 0.5, false, "#ffb347");
+          AudioSys.hit();
+          mines[i] = null;
+          if (pl.hp <= 0) { pl.hp = 0; killPlayer(pl); }
+          else syncHud();
+          break;
+        }
+      }
+    }
+    let n = 0;
+    for (let i = 0; i < mines.length; i++) if (mines[i] && mines[i].life > 0) mines[n++] = mines[i];
+    mines.length = n;
+  }
+
   // ---- 子弹碰撞（Bullet.update 回调）----
   const _otherBullets = []; // 子弹对撞用的复用缓冲
   function collectLiveBullets(list, except) {
@@ -1057,9 +1325,21 @@ const Game = (() => {
         return;
       }
     }
+    if (b.owner === "player") {
+      for (let i = 0; i < turrets.length; i++) {
+        const u = turrets[i];
+        if (!u.alive || u.spawnFx > 0) continue;
+        if (b.x > u.cx && b.x < u.cx + 1 && b.y > u.cy && b.y < u.cy + 1) {
+          b.dead = true;
+          hitTurret(u, b);
+          return;
+        }
+      }
+    }
     // 子弹对撞：收集其它在飞子弹到复用缓冲（每发子弹每个子步都会走到这里，不能每次新建数组）
     _otherBullets.length = 0;
     for (let i = 0; i < enemies.length; i++) collectLiveBullets(enemies[i].bullets, b);
+    for (let i = 0; i < turrets.length; i++) collectLiveBullets(turrets[i].bullets, b);
     for (let i = 0; i < players.length; i++) {
       if (players[i]) collectLiveBullets(players[i].bullets, b);
     }
@@ -1137,17 +1417,11 @@ const Game = (() => {
     FX.hit(b.x, b.y);
     FX.sparks(b.x, b.y, 4, "#ff9a80", 0.06);
     AudioSys.bossHit();
-    if (t.hp <= t.maxHp / 2 && t.phase === 1) {
-      t.phase = 2;
-      FX.text(t.cx + 1, t.cy, "狂暴模式!", "#ff6050", 13);
-      FX.explosion(t.cx + 1, t.cy + 1, false, "#ff6050");
-      AudioSys.enrage();
-      GamepadInput.rumble("all", 350, 0.5, 1);
-    }
     if (t.hp <= 0) {
       t.hp = 0;
       t.alive = false;
       t.dying = 96;
+      wipeTurrets();
       bossKiller = b.owner === "player" ? (killer != null ? killer : ownerIdx(b)) : 0;
       // Boss 阵亡：战斗 BGM 即刻收束，余下交给死亡演出的爆炸声
       bossMusTier = 0;
@@ -1157,8 +1431,9 @@ const Game = (() => {
       AudioSys.bigBoom();
       GamepadInput.rumble("all", 500, 0.8, 1);
     } else {
-      // 血量联动音乐：2/3 与 1/3 两道换档线（50% 狂暴为玩法分层，与音乐错开）
+      // 血量联动音乐与玩法分层同一条线：2/3 进二层，1/3 进三层
       updateBossMusicTier(t);
+      syncBossPhase(t);
     }
     syncHud();
   }
@@ -1263,9 +1538,28 @@ const Game = (() => {
       }
       killEnemy(e, pIdx);
     }
+    const wBeam = CFG.COMBO_BEAM_WIDTH / 2;
+    for (let i = 0; i < turrets.length; i++) {
+      const u = turrets[i];
+      if (!u.alive) continue;
+      if (!(u.cx < x + wBeam && u.cx + 1 > x - wBeam)) continue;
+      if (!covered(u.cy)) continue;
+      destroyTurret(u, pIdx);
+    }
     // 敌弹湮灭（玩家弹不受影响，已各留一发被吞）
     for (const e of enemies) {
-      for (const bl of e.bullets) {
+        for (const bl of e.bullets) {
+        if (bl.dead || bl.owner !== "enemy") continue;
+        if (bl.x > x - w && bl.x < x + w && covered(Math.floor(bl.y))) {
+          bl.dead = true;
+          FX.hit(bl.x, bl.y);
+        }
+      }
+    }
+    for (let i = 0; i < turrets.length; i++) {
+      const bls = turrets[i].bullets;
+      for (let j = 0; j < bls.length; j++) {
+        const bl = bls[j];
         if (bl.dead || bl.owner !== "enemy") continue;
         if (bl.x > x - w && bl.x < x + w && covered(Math.floor(bl.y))) {
           bl.dead = true;
@@ -1789,6 +2083,9 @@ const Game = (() => {
         for (const e of [...enemies]) {
           if (e.alive && e.spawnFx <= 0 && e.kind !== "boss") killEnemy(e, p.kind === "p1" ? 1 : 2);
         }
+        for (let i = 0; i < turrets.length; i++) {
+          if (turrets[i].alive && turrets[i].spawnFx <= 0) destroyTurret(turrets[i], p.kind === "p1" ? 1 : 2);
+        }
         AudioSys.bigBoom();
         break;
       case "timer":
@@ -1824,6 +2121,11 @@ const Game = (() => {
         if (boss) {
           for (const b of boss.bullets) b.dead = true;
           boss.bullets.length = 0;
+        }
+        for (let i = 0; i < turrets.length; i++) {
+          const u = turrets[i];
+          for (let j = 0; j < u.bullets.length; j++) u.bullets[j].dead = true;
+          u.bullets.length = 0;
         }
         freezeTimer = Math.max(freezeTimer, 300); // 附带 5 秒短冻结
         AudioSys.emp();
@@ -2054,6 +2356,10 @@ const Game = (() => {
       e.updateBullets();
     }
 
+    if (boss && boss.alive && bossDeployWait) flushBossDeploy();
+    updateTurrets();
+    updateMines();
+
     // Boss 死亡演出
     if (boss && boss.dying > 0) {
       boss.dying--;
@@ -2074,6 +2380,7 @@ const Game = (() => {
         AudioSys.bigBoom();
         boss = null;
         bossDefeated = true;
+        wipeTurrets();
       }
     }
 
@@ -2115,7 +2422,9 @@ const Game = (() => {
     }
 
     // 过关判定（老鹰被毁时判负，由 killEagle 流程接管）
-    if (!eagle.dead && spawnQueue.length === 0 && enemies.length === 0 && bossWarnTimer === 0 && bossDefeated) {
+    let turretLeft = 0;
+    for (let i = 0; i < turrets.length; i++) if (turrets[i].alive) turretLeft++;
+    if (!eagle.dead && spawnQueue.length === 0 && enemies.length === 0 && bossWarnTimer === 0 && bossDefeated && turretLeft === 0) {
       stageClear();
     }
 
@@ -2177,6 +2486,19 @@ const Game = (() => {
         heliT: p.heliT,           // 剩余帧（到期前闪烁提示）
         moving: p.moved,          // 本帧有位移 → 机头前倾
       });
+    }
+
+    for (let i = 0; i < turrets.length; i++) {
+      const u = turrets[i];
+      if (u.alive && Render.drawTurret) {
+        Render.drawTurret(u, { spawn: u.spawnFx > 0, flash: u.hitFlash > 0, freeze: freezeTimer > 0 });
+      }
+      for (let j = 0; j < u.bullets.length; j++) {
+        if (!u.bullets[j].dead) Render.drawBullet(u.bullets[j]);
+      }
+    }
+    if (Render.drawMine) {
+      for (let i = 0; i < mines.length; i++) Render.drawMine(mines[i]);
     }
 
     for (const tk of allTanks())
@@ -2314,7 +2636,13 @@ const Game = (() => {
       const show = !!boss;
       bp.classList.toggle("hidden", !show);
       if (boss) {
-        $("boss-name").textContent = stageMeta(stage).name + " · " + (BOSS_KIND_NAMES[boss.bossKind || 0] || "");
+        $("boss-name").textContent = stageMeta(stage).name;
+        const phaseEl = $("boss-phase");
+        if (phaseEl) {
+          const kindName = BOSS_KIND_NAMES[boss.bossKind || 0] || "";
+          const phaseName = BOSS_PHASE_NAMES[boss.phase] || BOSS_PHASE_NAMES[1];
+          phaseEl.textContent = kindName ? kindName + " · " + phaseName : phaseName;
+        }
         $("boss-hp").style.width = Math.max(0, boss.hp / boss.maxHp * 100) + "%";
         $("boss-hp-text").textContent = Math.max(0, boss.hp) + " / " + boss.maxHp;
       }
@@ -2451,6 +2779,9 @@ const Game = (() => {
     players = [];
     enemies = [];
     boss = null;
+    turrets = [];
+    mines = [];
+    bossFight = null;
     spawnQueue = [];
     clearRun = null;
     runEndless = false;
@@ -2764,6 +3095,8 @@ const Game = (() => {
       get players() { return players; },
       get enemies() { return enemies; },
       get boss() { return boss; },
+      get turrets() { return turrets; },
+      get mines() { return mines; },
       get spawnQueue() { return spawnQueue; },
       get map() { return map; },
       get eagle() { return eagle; },

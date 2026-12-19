@@ -20,10 +20,10 @@ section("配置检查");
 
 const cfgCode = fs.readFileSync(path.join(__dirname, "js/config.js"), "utf8");
 const cfg = new Function(
-  cfgCode + "\nreturn { CFG, STAGES, STAGE_META, STAGE_ENEMIES, stageEnemies, stageMap, stageDiff, bossHp, isBossStage, stageMeta, mapPlayable, mapHasOpenLane };"
+  cfgCode + "\nreturn { CFG, STAGES, STAGE_META, STAGE_ENEMIES, stageEnemies, stageMap, stageDiff, bossHp, isBossStage, bossFightOf, stageMeta, mapPlayable, mapHasOpenLane };"
 )();
 
-const { CFG, STAGES, STAGE_META, STAGE_ENEMIES, stageEnemies, stageMap, stageDiff, bossHp, isBossStage, stageMeta } = cfg;
+const { CFG, STAGES, STAGE_META, STAGE_ENEMIES, stageEnemies, stageMap, stageDiff, bossHp, isBossStage, bossFightOf, stageMeta } = cfg;
 
 check("共 36 张手工关卡", STAGES.length === 36);
 check("关卡元数据 36 条", STAGE_META.length === 36);
@@ -53,6 +53,15 @@ for (let s = 0; s < STAGES.length; s++) {
 check("Boss 血量随关卡递增", bossHp(3) < bossHp(7) && bossHp(7) < bossHp(11) && bossHp(11) < bossHp(15) && bossHp(15) < bossHp(19));
 check("手工 Boss 关索引", isBossStage(3) && isBossStage(7) && isBossStage(11) && isBossStage(15) && isBossStage(19));
 check("战役后段与无尽 Boss 节奏", isBossStage(23) && isBossStage(27) && isBossStage(31) && isBossStage(35) && !isBossStage(36) && isBossStage(40) && isBossStage(45));
+check("Boss 阶段血线与炮台参数", CFG.BOSS_PHASE2_HP === 2 / 3 && CFG.BOSS_PHASE3_HP === 1 / 3 && CFG.TURRET_HP === 4);
+{
+  const f4 = bossFightOf(3), f16 = bossFightOf(15), f36 = bossFightOf(35), fEnd = bossFightOf(40);
+  check("第 4 关编制为 2 座炮台", !!f4 && f4.kind === 0 && f4.turrets2.length === 2);
+  check("第 16 关编制多于第 4 关且含连续冲锋", !!f16 && f16.turrets2.length === 3 && f16.extras.indexOf("doubleCharge") >= 0);
+  check("第 36 关含四向弹幕与齐射", !!f36 && f36.extras.indexOf("ring4") >= 0 && f36.extras.indexOf("volley") >= 0);
+  check("无尽冲撞 Boss 有通用编制", !!fEnd && fEnd.kind === 0 && fEnd.turrets2.length >= 2);
+  check("非 Boss 关无编制", bossFightOf(0) === null);
+}
 
 {
   let mono = true;
@@ -260,7 +269,7 @@ const stubRender = {
   T: 1, ctx: null,
   init() {}, clear() {}, beginFrame() {}, endFrame() {},
   buildTerrain() {}, updateTile() {}, drawTerrain() {},
-  drawTank() {}, drawTankEntity() {}, drawBullet() {}, drawGrass() {},
+  drawTank() {}, drawTankEntity() {}, drawTurret() {}, drawMine() {}, drawBullet() {}, drawGrass() {},
   drawEagle() {}, drawPowerup() {}, drawMenuBg() {}, setRespawnHints() {},
 };
 
@@ -708,6 +717,7 @@ if (G) {
       AS.startBgm("boss", 1); AS.setBossBgmTier(2); AS.setBossBgmTier(3); AS.setBossBgmTier(3); AS.stopBgm();
       AS.bossAppear(); AS.chargeWarn(); AS.chargeRush(); AS.summon(); AS.ringShot(); AS.hiScore();
       AS.fusion();
+      AS.turretDeploy(); AS.turretDown();
       AS.enemyFire(); AS.clash(); AS.ice(); AS.splash(); AS.shopBuy(); AS.thaw(); AS.wallFade();
       AS.helmet(); AS.heal(); AS.boot(); AS.rapid(); AS.ship(); AS.timer(); AS.wall(); AS.emp();
     } catch (e) { audioSafe = false; console.log("  异常: " + e.message); }
@@ -922,6 +932,82 @@ if (G) {
       ticks(15);
       check("弹幕型 Boss 释放旋转弹幕", !!G.debug().boss && G.debug().boss.bullets.length > 0);
     }
+  }
+
+  // Boss 分层：二层刷炮台、可击毁、三层狂暴、清场拆炮、死后清空
+  G.debug().backToMenu();
+  ticks(5);
+  startPlay(3);
+  {
+    const d = G.debug();
+    d.spawnQueue.length = 0;
+    for (const e of d.enemies) { e.alive = false; e.bullets.length = 0; e.dying = 0; }
+    d.enemies.length = 0;
+    ticks(150);
+    let guard = 0;
+    while (G.debug().boss && G.debug().boss.spawnFx > 0 && guard++ < 90) ticks(1);
+  }
+  {
+    const b = G.debug().boss;
+    check("第 4 关一层无炮台", !!b && b.phase === 1 && G.debug().turrets.filter(u => u.alive).length === 0);
+    if (b) {
+      b.cx = 12; b.cy = 1; b.chargeState = 0;
+      b.hp = Math.floor(b.maxHp * 2 / 3);
+      G.bulletHit({ x: b.cx + 1, y: b.cy + 1, dir: 2, owner: "player", power: 1, speed: 0.1, dead: false });
+      const live = G.debug().turrets.filter(u => u.alive);
+      check("血量进入二层后刷出炮台", G.debug().boss.phase === 2 && live.length === 2);
+      if (live[0]) {
+        const u = live[0];
+        u.spawnFx = 0;
+        const hp0 = u.hp;
+        G.bulletHit({ x: u.cx + 0.5, y: u.cy + 0.5, dir: 0, owner: "player", power: 2, speed: 0.1, dead: false });
+        check("穿甲弹可伤害炮台", !u.alive || u.hp === hp0 - 2);
+        let guard = 0;
+        while (u.alive && guard++ < 6) {
+          G.bulletHit({ x: u.cx + 0.5, y: u.cy + 0.5, dir: 0, owner: "player", power: 2, speed: 0.1, dead: false });
+        }
+        check("炮台可被击毁", !u.alive);
+      }
+      const b2 = G.debug().boss;
+      if (b2) {
+        b2.hp = Math.floor(b2.maxHp / 3);
+        G.bulletHit({ x: b2.cx + 1, y: b2.cy + 1, dir: 2, owner: "player", power: 1, speed: 0.1, dead: false });
+        check("血量进入三层并狂暴", !!G.debug().boss && G.debug().boss.phase === 3);
+      }
+      for (const u of G.debug().turrets) u.spawnFx = 0;
+      const p = G.debug().players[0];
+      if (p) p.spawnFx = 0;
+      if (p && G.debug().turrets.some(u => u.alive)) {
+        p.bag = ["bomb"];
+        G.debug().useBagItem(0);
+        check("清场炸掉剩余炮台", G.debug().turrets.every(u => !u.alive));
+      } else {
+        check("清场炸掉剩余炮台", false);
+      }
+    }
+  }
+
+  // 第 16 关编制与第 4 关不同
+  G.debug().backToMenu();
+  ticks(5);
+  startPlay(15);
+  {
+    const d = G.debug();
+    d.spawnQueue.length = 0;
+    for (const e of d.enemies) { e.alive = false; e.bullets.length = 0; e.dying = 0; }
+    d.enemies.length = 0;
+    ticks(150);
+    let guard = 0;
+    while (G.debug().boss && G.debug().boss.spawnFx > 0 && guard++ < 90) ticks(1);
+  }
+  {
+    const b = G.debug().boss;
+    if (b) {
+      b.cx = 12; b.cy = 1; b.chargeState = 0;
+      b.hp = Math.floor(b.maxHp * 2 / 3);
+      G.bulletHit({ x: b.cx + 1, y: b.cy + 1, dir: 2, owner: "player", power: 1, speed: 0.1, dead: false });
+    }
+    check("第 16 关二层刷出 3 座炮台", G.debug().turrets.filter(u => u.alive).length === 3);
   }
 
   // 排行榜：游戏结束时记录

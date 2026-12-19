@@ -1557,9 +1557,63 @@ const Tanks3D = (() => {
     return g;
   }
 
+  let turretTpl = null;
+  function buildTurretTemplate() {
+    const group = new THREE.Group();
+    const iron = mat(0x6a3034, { metalness: 0.62, roughness: 0.32 });
+    const dark = mat(0x2a1818, { metalness: 0.5, roughness: 0.4 });
+    const glow = mat(0xff6050, { emissive: 0xff3020, emissiveIntensity: 0.7, metalness: 0.2 });
+    addMesh(group, new THREE.CylinderGeometry(0.38, 0.44, 0.16, 10), dark, 0, 0.08, 0);
+    addMesh(group, new THREE.CylinderGeometry(0.30, 0.34, 0.22, 10), iron, 0, 0.26, 0);
+    const head = new THREE.Group();
+    head.name = "head";
+    head.position.y = 0.42;
+    addMesh(head, new THREE.SphereGeometry(0.16, 10, 8), iron, 0, 0, 0);
+    const barrel = addMesh(head, new THREE.CylinderGeometry(0.045, 0.055, 0.42, 8), dark, 0, 0.02, -0.28);
+    barrel.rotation.x = Math.PI / 2;
+    addMesh(head, new THREE.SphereGeometry(0.05, 8, 6), glow, 0, 0.12, 0);
+    group.add(head);
+    return group;
+  }
+
+  function makeTurretMesh() {
+    if (!turretTpl) turretTpl = buildTurretTemplate();
+    const group = turretTpl.clone(true);
+    cloneMats(group);
+    const flashMats = [];
+    group.traverse((o) => {
+      if (!o.isMesh) return;
+      o.castShadow = false;
+      o.receiveShadow = false;
+      if (o.material && o.material.emissive) flashMats.push(o);
+    });
+    group.userData.flashMats = flashMats;
+    group.userData.head = group.getObjectByName("head");
+    return group;
+  }
+
+  let mineTpl = null;
+  function makeMineMesh() {
+    if (!mineTpl) {
+      const g = new THREE.Group();
+      const body = mat(0x3a2a18, { metalness: 0.4, roughness: 0.45 });
+      const lamp = mat(0xffb347, { emissive: 0xff8020, emissiveIntensity: 0.9, metalness: 0.15 });
+      addMesh(g, new THREE.CylinderGeometry(0.22, 0.26, 0.08, 8), body, 0, 0.04, 0);
+      const tip = addMesh(g, new THREE.SphereGeometry(0.07, 8, 6), lamp, 0, 0.12, 0);
+      tip.name = "lamp";
+      mineTpl = g;
+    }
+    const group = mineTpl.clone(true);
+    cloneMats(group);
+    group.userData.lamp = group.getObjectByName("lamp");
+    group.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; } });
+    return group;
+  }
+
   return {
     COLORS, yawFromDir, MUZZLE_Z,
     makeTankMesh, makeHeliMesh, makeBulletMesh, makeEagleMesh, markEagleDead, makePowerupMesh,
+    makeTurretMesh, makeMineMesh,
     powerupIconURL, drawPowerupIcon,
   };
 })();

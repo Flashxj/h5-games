@@ -44,6 +44,16 @@ const CFG = {
   COMBO_ALIGN: 0.6,        // 判定同列的横向偏差（格）
   COMBO_BEAM_DMG: 5,       // 光束对 Boss 的固定伤害（约普通穿甲弹 2.5 发）
   COMBO_BEAM_WIDTH: 0.75,  // 光束横向判定宽度（格，与坦克占位盒重叠即命中）
+  // Boss 三阶段：血量线与 BGM 换档对齐（2/3 进二层刷炮台，1/3 进三层决战）
+  BOSS_PHASE2_HP: 2 / 3,
+  BOSS_PHASE3_HP: 1 / 3,
+  TURRET_HP: 4,            // 固定炮台生命（普通弹 1 / 穿甲弹 2）
+  TURRET_SCORE: 200,       // 击毁炮台得分
+  TURRET_FIRE_P2: 96,      // 二层炮台射击间隔（帧）
+  TURRET_FIRE_P3: 58,      // 三层炮台射击间隔（帧）
+  TURRET_TURN: 8,          // 炮管转向间隔（帧）
+  MINE_LIFE: 480,          // 地雷存在帧数（约 8 秒）
+  MINE_DMG: 1,             // 踩雷扣除的装甲
   // 关前商店价格（用累计得分购买，效果同掉落道具）
   SHOP_PRICES: {
     heal: 800,
@@ -1159,6 +1169,43 @@ function bossKindOf(stageIdx) {
     return Math.floor((stageIdx - 3) / 4) % 3;
   }
   return Math.floor((stageIdx - STAGES.length) / 5) % 3;
+}
+
+// 战役 Boss 编制：世界格坐标（含 1 格钢墙边框）。二层刷 turrets2，三层按 extras 强化招式。
+// extras: doubleCharge 连续冲锋 · summonBoost 召唤加速 · ring4 四向弹幕 · volley 炮台齐射 · mines 布雷
+const BOSS_FIGHTS = {
+  3:  { turrets2: [[5, 8], [20, 8]], extras: [] },
+  7:  { turrets2: [[4, 10], [21, 10]], extras: ["summonBoost"] },
+  11: { turrets2: [[5, 12], [20, 12]], extras: ["ring4"] },
+  15: { turrets2: [[6, 7], [19, 7], [8, 13]], extras: ["doubleCharge"] },
+  19: { turrets2: [[5, 16], [20, 16], [8, 9]], extras: ["summonBoost", "mines"] },
+  23: { turrets2: [[4, 7], [20, 9], [6, 15], [20, 17]], extras: ["volley"] },
+  27: { turrets2: [[6, 8], [8, 12], [7, 18]], extras: ["doubleCharge"] },
+  31: { turrets2: [[4, 10], [20, 9], [6, 16]], extras: ["summonBoost", "mines"] },
+  35: { turrets2: [[4, 8], [4, 16], [8, 12], [18, 13]], extras: ["ring4", "volley"] },
+};
+
+// 无尽 Boss 通用编制：按类型套用，落点再由刷出逻辑就近校正
+const ENDLESS_BOSS_FIGHTS = [
+  { turrets2: [[4, 8], [20, 8], [5, 16]], extras: ["doubleCharge"] },
+  { turrets2: [[4, 8], [20, 8], [20, 16]], extras: ["summonBoost", "mines"] },
+  { turrets2: [[4, 8], [20, 8], [4, 16], [20, 16]], extras: ["ring4", "volley"] },
+];
+
+// 本关 Boss 战编制。非 Boss 关返回 null。
+function bossFightOf(stageIdx) {
+  if (!isBossStage(stageIdx)) return null;
+  const kind = bossKindOf(stageIdx);
+  if (stageIdx < STAGES.length) {
+    const fight = BOSS_FIGHTS[stageIdx];
+    return {
+      kind,
+      turrets2: (fight && fight.turrets2) || ENDLESS_BOSS_FIGHTS[kind].turrets2,
+      extras: (fight && fight.extras) || [],
+    };
+  }
+  const fight = ENDLESS_BOSS_FIGHTS[kind] || ENDLESS_BOSS_FIGHTS[0];
+  return { kind, turrets2: fight.turrets2, extras: fight.extras };
 }
 
 // 难度预设（作用于敌人移速 / 开火率 / 弹速 / 出兵间隔 / 玩家生命数）
