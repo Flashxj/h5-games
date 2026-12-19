@@ -106,33 +106,46 @@ const Bombers3D = (() => {
     const body = addMesh(g, new THREE.SphereGeometry(0.30, 24, 18), bodyMat, 0, 0.34, 0);
     body.scale.set(0.98, 1.06, 0.94);
 
-    const face = addMesh(g, new THREE.SphereGeometry(0.185, 20, 14), faceMat, 0, 0.30, 0.19);
-    face.scale.set(1.05, 0.95, 0.62);
-    const eyeWL = addMesh(g, new THREE.SphereGeometry(0.048, 10, 8), eyeW, -0.066, 0.338, 0.292);
-    const eyeWR = addMesh(g, new THREE.SphereGeometry(0.048, 10, 8), eyeW, 0.066, 0.338, 0.292);
+    // 脸和眼睛前伸、上抬，俯视时也能看出正面
+    const face = addMesh(g, new THREE.SphereGeometry(0.20, 20, 14), faceMat, 0, 0.345, 0.22);
+    face.scale.set(1.12, 1.02, 0.70);
+    const eyeWL = addMesh(g, new THREE.SphereGeometry(0.052, 10, 8), eyeW, -0.070, 0.378, 0.318);
+    const eyeWR = addMesh(g, new THREE.SphereGeometry(0.052, 10, 8), eyeW, 0.070, 0.378, 0.318);
     eyeWL.scale.set(1, 1.35, 0.55);
     eyeWR.scale.set(1, 1.35, 0.55);
-    const eyeL = addMesh(g, new THREE.SphereGeometry(0.032, 10, 8), eyeMat, -0.066, 0.338, 0.318);
-    const eyeR = addMesh(g, new THREE.SphereGeometry(0.032, 10, 8), eyeMat, 0.066, 0.338, 0.318);
+    const eyeL = addMesh(g, new THREE.SphereGeometry(0.034, 10, 8), eyeMat, -0.070, 0.378, 0.346);
+    const eyeR = addMesh(g, new THREE.SphereGeometry(0.034, 10, 8), eyeMat, 0.070, 0.378, 0.346);
     eyeL.scale.set(1, 1.45, 0.55);
     eyeR.scale.set(1, 1.45, 0.55);
-    addMesh(g, new THREE.SphereGeometry(0.012, 6, 6), gloss, -0.078, 0.352, 0.332);
-    addMesh(g, new THREE.SphereGeometry(0.012, 6, 6), gloss, 0.054, 0.352, 0.332);
-    const blushL = addMesh(g, new THREE.SphereGeometry(0.032, 8, 6), blushMat, -0.125, 0.275, 0.30);
-    const blushR = addMesh(g, new THREE.SphereGeometry(0.032, 8, 6), blushMat, 0.125, 0.275, 0.30);
+    addMesh(g, new THREE.SphereGeometry(0.013, 6, 6), gloss, -0.084, 0.394, 0.360);
+    addMesh(g, new THREE.SphereGeometry(0.013, 6, 6), gloss, 0.056, 0.394, 0.360);
+    const blushL = addMesh(g, new THREE.SphereGeometry(0.032, 8, 6), blushMat, -0.132, 0.318, 0.328);
+    const blushR = addMesh(g, new THREE.SphereGeometry(0.032, 8, 6), blushMat, 0.132, 0.318, 0.328);
     blushL.scale.set(1.15, 0.55, 0.4);
     blushR.scale.set(1.15, 0.55, 0.4);
-    const smile = addMesh(g, new THREE.TorusGeometry(0.038, 0.008, 6, 12, Math.PI), mouthMat, 0, 0.255, 0.318);
+    const smile = addMesh(g, new THREE.TorusGeometry(0.040, 0.008, 6, 12, Math.PI), mouthMat, 0, 0.292, 0.348);
     smile.rotation.x = Math.PI;
 
-    const dome = addMesh(g, new THREE.SphereGeometry(0.30, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2), hatMat, 0, 0.42, 0);
-    dome.scale.set(0.99, 1.0, 0.95);
-    addMesh(g, new THREE.BoxGeometry(0.62, 0.095, 0.58), hatMat, 0, 0.418, 0);
-    addMesh(g, new THREE.BoxGeometry(0.64, 0.028, 0.60), hatDarkMat, 0, 0.372, 0);
-    addMesh(g, new THREE.TorusGeometry(0.29, 0.018, 8, 22), hatDarkMat, 0, 0.445, 0).rotation.x = Math.PI / 2;
-    addMesh(g, new THREE.SphereGeometry(0.055, 10, 8), goldMat, 0, 0.725, 0);
-    addMesh(g, new THREE.CylinderGeometry(0.012, 0.014, 0.10, 6), darkMat, 0, 0.78, 0);
-    addMesh(g, new THREE.SphereGeometry(0.028, 8, 6), mat(0xff5a7a), 0, 0.84, 0);
+    // 圆盔后移，前面留出脸窗；天线前倾，背面靠大背包区分
+    const dome = addMesh(
+      g, new THREE.SphereGeometry(0.314, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.56),
+      hatMat, 0, 0.430, -0.045
+    );
+    dome.scale.set(1.0, 1.04, 0.96);
+    const brim = addMesh(g, new THREE.CylinderGeometry(0.30, 0.318, 0.05, 28), hatMat, 0, 0.438, -0.02);
+    brim.scale.set(1.02, 1, 0.88);
+    const brimLip = addMesh(g, new THREE.TorusGeometry(0.20, 0.018, 8, 18, Math.PI), hatDarkMat, 0, 0.40, 0.10);
+    brimLip.rotation.x = Math.PI / 2;
+    brimLip.rotation.z = Math.PI;
+    const shine = addMesh(
+      g, new THREE.SphereGeometry(0.068, 10, 8),
+      mat(0xffffff, { transparent: true, opacity: 0.30, emissive: 0xffffff, emissiveIntensity: 0.18 }),
+      -0.085, 0.640, 0.02
+    );
+    shine.scale.set(1.55, 0.40, 0.82);
+    const antenna = addMesh(g, new THREE.CylinderGeometry(0.011, 0.013, 0.11, 8), darkMat, 0, 0.78, 0.07);
+    antenna.rotation.x = 0.55;
+    addMesh(g, new THREE.SphereGeometry(0.030, 10, 8), mat(0xff5a7a), 0, 0.845, 0.125);
 
     addMesh(g, new THREE.CylinderGeometry(0.252, 0.262, 0.065, 20), darkMat, 0, 0.155, 0);
     addMesh(g, new THREE.BoxGeometry(0.10, 0.055, 0.045), goldMat, 0, 0.155, 0.245);
@@ -155,14 +168,15 @@ const Bombers3D = (() => {
     const soleR = addMesh(g, new THREE.BoxGeometry(0.16, 0.028, 0.22), soleMat, 0.13, 0.018, -0.01);
     soleL.userData.followFoot = true;
 
-    const pack = addMesh(g, new THREE.CylinderGeometry(0.085, 0.09, 0.18, 12), footMat, 0, 0.36, -0.26);
+    const pack = addMesh(g, new THREE.CylinderGeometry(0.11, 0.115, 0.22, 12), footMat, 0, 0.40, -0.30);
     pack.rotation.x = Math.PI / 2;
-    addMesh(g, new THREE.TorusGeometry(0.088, 0.012, 6, 14), goldMat, 0, 0.36, -0.26);
-    addMesh(g, new THREE.CylinderGeometry(0.03, 0.03, 0.05, 8), darkMat, 0, 0.36, -0.36).rotation.x = Math.PI / 2;
+    addMesh(g, new THREE.TorusGeometry(0.112, 0.014, 6, 14), goldMat, 0, 0.40, -0.30);
+    addMesh(g, new THREE.CylinderGeometry(0.034, 0.034, 0.06, 8), darkMat, 0, 0.40, -0.42).rotation.x = Math.PI / 2;
+    addMesh(g, new THREE.SphereGeometry(0.038, 8, 6), goldMat, 0, 0.50, -0.30);
 
     if (remote) {
-      addMesh(g, new THREE.CylinderGeometry(0.015, 0.015, 0.20, 6), darkMat, 0.10, 0.81, 0);
-      addMesh(g, new THREE.SphereGeometry(0.045, 8, 6), mat(0xff5a5a, { emissive: 0xff5a5a, emissiveIntensity: 0.9 }), 0.10, 0.93, 0);
+      addMesh(g, new THREE.CylinderGeometry(0.015, 0.015, 0.20, 6), darkMat, 0.12, 0.80, 0.02);
+      addMesh(g, new THREE.SphereGeometry(0.045, 8, 6), mat(0xff5a5a, { emissive: 0xff5a5a, emissiveIntensity: 0.9 }), 0.12, 0.92, 0.04);
     }
 
     g.userData.footL = footL;
@@ -513,6 +527,12 @@ const Bombers3D = (() => {
     return tex;
   }
 
+  function powerupIconURL(type) {
+    const tex = puTexture(type);
+    const cv = tex && tex.image;
+    return cv && typeof cv.toDataURL === 'function' ? cv.toDataURL() : '';
+  }
+
   function makePowerupMesh(type) {
     const g = new THREE.Group();
     const tex = puTexture(type);
@@ -571,6 +591,6 @@ const Bombers3D = (() => {
   return {
     COLORS, mat, yawFromDir,
     makePlayerMesh, makeEnemyMesh, makeBombMesh,
-    makePowerupMesh, makeExitMesh,
+    makePowerupMesh, makeExitMesh, powerupIconURL,
   };
 })();

@@ -395,6 +395,10 @@ const Scene3D = (() => {
         layerList[i].userData.recs = [];
         layerList[i].instanceMatrix.needsUpdate = true;
       }
+      // 实例下标已作废：旧 slot 若再走 removeSlot，会按过期 index 误删新砖，留下看不见的碰撞砖
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++)
+          tileSlots[y][x] = null;
       for (let y = 0; y < H; y++)
         for (let x = 0; x < W; x++)
           setTile(x, y, map[y][x]);

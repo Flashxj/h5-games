@@ -24,7 +24,7 @@ const levelCode = fs.readFileSync(path.join(__dirname, 'js/level.js'), 'utf8');
 
 {
   const cfg = new Function(
-    configCode + '\nreturn { COLS, ROWS, CELL, FUSE_TIME, FLAME_TIME, BASE_SPEED, MAX_SPEED, SPEED_STEP, BASE_RANGE, MAX_RANGE, MAX_BOMBS, SPAWN_INVULN, START_LIVES, MAX_LIVES, LEVEL_TIME, MAX_ENEMIES, PONTAN_COUNT, CLOCK_TIME, STAR_TIME, GOLD_SCORE, BOMB_KICK_SPEED, POWERUP_POOL, DX, DY, ENEMY, TICK_MS };'
+    configCode + '\nreturn { COLS, ROWS, CELL, FUSE_TIME, FLAME_TIME, BASE_SPEED, MAX_SPEED, SPEED_STEP, BASE_RANGE, MAX_RANGE, MAX_BOMBS, SPAWN_INVULN, START_LIVES, MAX_LIVES, LEVEL_TIME, MAX_ENEMIES, PONTAN_COUNT, CLOCK_TIME, STAR_TIME, GOLD_SCORE, BOMB_KICK_SPEED, POWERUP_POOL, DX, DY, ENEMY, TICK_MS, SHOP_START_SCORE, SHOP_ORDER, SHOP_PRICES, SHOP_DESC };'
   )();
   check('地图尺寸 21×13（紧凑版）', cfg.COLS === 21 && cfg.ROWS === 13);
   check('固定时间步 = 1000/60', Math.abs(cfg.TICK_MS - 1000 / 60) < 1e-9);
@@ -35,6 +35,9 @@ const levelCode = fs.readFileSync(path.join(__dirname, 'js/level.js'), 'utf8');
   check('道具池含 13 种',
     ['B', 'F', 'S', 'R', 'W', 'P', 'V', 'C', 'L', 'K', 'X', 'I', 'G'].every(k => cfg.POWERUP_POOL.includes(k)));
   check('进阶道具参数合法', cfg.STAR_TIME > 0 && cfg.GOLD_SCORE > 0 && cfg.BOMB_KICK_SPEED > 0);
+  check('商店售价覆盖可买道具', cfg.SHOP_START_SCORE > 0 && cfg.SHOP_ORDER.length === 12
+    && cfg.SHOP_ORDER.every(k => cfg.SHOP_PRICES[k] > 0) && !cfg.SHOP_ORDER.includes('G'));
+  check('商店道具都有说明', cfg.SHOP_ORDER.every(k => cfg.SHOP_DESC && cfg.SHOP_DESC[k]));
   check('敌人共 8 种', Object.keys(cfg.ENEMY).length === 8);
   check('FC 补齐 Dahl/Kondoria/Pass',
     cfg.ENEMY.dahl && cfg.ENEMY.kondoria && cfg.ENEMY.pass
@@ -106,6 +109,7 @@ function el(id) {
       classList: { add: noop, remove: noop, toggle: noop, contains: () => false },
       addEventListener: noop,
       removeEventListener: noop,
+      querySelectorAll: () => [],
       appendChild(c) { elements[id].children.push(c); return c; },
       getContext: () => makeCtxStub(),
       insertAdjacentHTML: noop,
@@ -182,7 +186,8 @@ vm.runInContext(`
     get players(){return players}, get enemies(){return enemies},
     get bombs(){return bombs}, get flames(){return flames},
     get droppedPowerups(){return droppedPowerups},
-    get titleIdx(){return titleIdx} };
+    get titleIdx(){return titleIdx},
+    confirmShop, buyShopItem, shopCanBuy };
 `, sandbox);
 const T = sandbox.__test;
 
@@ -205,6 +210,7 @@ check('初始状态为 title', T.game.state === 'title');
 
 /* ---- 基础流程 ---- */
 T.startGame('1p');
+T.confirmShop();
 check('开局进入 playing', T.game.state === 'playing');
 check('单人模式 1 名玩家', T.players.length === 1);
 check('初始火力 = 1', T.players[0].range === 1);
@@ -229,6 +235,7 @@ check('引信耗尽炸弹爆炸', T.bombs.length === 0);
 
 /* 敌人接触致死（局部死亡，世界仍 playing） */
 T.startGame('1p');
+T.confirmShop();
 frames(5);
 run(`
   for (let y = 1; y < 4; y++) for (let x = 1; x < 5; x++) if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
@@ -243,12 +250,14 @@ check('死亡后世界仍 playing', T.game.state === 'playing');
 
 /* 跑一段时间稳定 */
 T.startGame('1p');
+T.confirmShop();
 let stable = true;
 try { frames(600); } catch (e) { stable = false; console.log('  ' + e.message); }
 check('600 帧运行稳定', stable);
 
 /* 强制通关：清敌 + 踩门 */
 T.startGame('1p');
+T.confirmShop();
 frames(5);
 run(`
   enemies.forEach(e => { e.alive = false; e.dieT = 0.4; });
@@ -259,10 +268,13 @@ run(`
 frames(10);
 check('踩出口过关', T.game.state === 'clear');
 frames(200);
-check('过关后进入下一关', T.game.levelNo === 2 && T.game.state === 'playing');
+check('过关后进入下一关商店', T.game.levelNo === 2 && T.game.state === 'shop');
+T.confirmShop();
+check('商店确认后进入下一关', T.game.state === 'playing');
 
 /* 死亡局部重生：地图不重建 */
 T.startGame('1p');
+T.confirmShop();
 frames(5);
 run(`
   if (Level.cell(3, 3) !== 1) Level.setBrick(3, 3);
@@ -277,6 +289,7 @@ check('死亡不重建地图', markerBefore && afterDeath.marker);
 
 /* 生命耗尽 → Game Over */
 T.startGame('1p');
+T.confirmShop();
 frames(5);
 run(`players[0].lives = 0; players[0].invuln = 0; killPlayer(players[0]);`);
 frames(120);
@@ -284,6 +297,7 @@ check('生命耗尽 Game Over', T.game.state === 'over');
 
 /* ---- 遥控炸弹 ---- */
 T.startGame('1p');
+T.confirmShop();
 frames(5);
 run(`
   for (let y = 1; y < 3; y++) for (let x = 1; x < 5; x++) if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
@@ -300,6 +314,7 @@ check('遥控引爆成功', exploded);
 
 /* ---- 时间耗尽刷 Pontan ---- */
 T.startGame('1p');
+T.confirmShop();
 frames(5);
 run('game.timeLeft = 0.05');
 frames(20);
@@ -308,6 +323,7 @@ check('超时狂暴 Pontan', frenzy);
 
 /* ---- 双人模式 ---- */
 T.startGame('2p');
+T.confirmShop();
 frames(5);
 check('双人两名玩家', T.players.length === 2 && T.players[0].alive && T.players[1].alive);
 check('P2 出生在右侧', T.players[1].x > T.players[0].x);
@@ -330,6 +346,7 @@ check('P2 炸弹归属正确', T.bombs.length === 1 && T.bombs[0].ownerId === 1)
 
 /* 友伤：P1 被火焰炸到 */
 T.startGame('2p');
+T.confirmShop();
 frames(5);
 run(`
   for (let y = 1; y < 4; y++) for (let x = 1; x < 6; x++)
@@ -344,6 +361,7 @@ check('友伤只杀死 P1', !T.players[0].alive && T.players[1].alive);
 
 /* 双人任一踩门过关 */
 T.startGame('2p');
+T.confirmShop();
 frames(5);
 run(`
   enemies.forEach(e => { e.alive = false; e.dieT = 0.4; });
@@ -356,6 +374,7 @@ check('P2 踩门过关', T.game.state === 'clear');
 
 /* 双人都无命 → Game Over */
 T.startGame('2p');
+T.confirmShop();
 frames(5);
 run(`
   players[0].lives = 0; players[0].invuln = 0; killPlayer(players[0]);
@@ -366,6 +385,7 @@ check('双灭 Game Over', T.game.state === 'over');
 
 /* ---- 道具效果 ---- */
 T.startGame('1p');
+T.confirmShop();
 frames(5);
 const wallOk = run(`
   (() => {
@@ -432,9 +452,10 @@ check('冻结时敌人不移动', !sandbox.__freezeMoved);
 {
   const goldOk = run(`
     (() => {
-      const before = game.score;
+      const before = players[0].score;
+      const other = players[1] ? players[1].score : 0;
       applyPowerup(players[0], 'G', 1, 1);
-      return game.score - before === GOLD_SCORE;
+      return players[0].score - before === GOLD_SCORE && (!players[1] || players[1].score === other);
     })()
   `);
   check('金币 +300 分', goldOk);
@@ -443,6 +464,7 @@ check('冻结时敌人不移动', !sandbox.__freezeMoved);
 /* 拳套：走向炸弹把它踢走 */
 {
   T.startGame('1p');
+T.confirmShop();
   frames(5);
   run(`
     for (let y = 1; y < 3; y++) for (let x = 1; x < 8; x++)
@@ -495,6 +517,7 @@ check('冻结时敌人不移动', !sandbox.__freezeMoved);
 /* 星星：火焰免疫 + 撞敌即灭（分两步，避免火焰先杀死敌人干扰判定） */
 {
   T.startGame('1p');
+T.confirmShop();
   frames(5);
   run(`
     for (let y = 1; y < 3; y++) for (let x = 1; x < 5; x++)
@@ -568,6 +591,7 @@ check('冻结时敌人不移动', !sandbox.__freezeMoved);
 
 /* ---- 暂停 / 恢复 ---- */
 T.startGame('1p');
+T.confirmShop();
 frames(5);
 key('p');
 check('P 键暂停', T.game.state === 'paused');
@@ -580,6 +604,7 @@ check('P 键恢复', T.game.state === 'playing');
 
 /* ---- 键盘开火链路 ---- */
 T.startGame('1p');
+T.confirmShop();
 frames(5);
 run(`
   for (let y = 1; y < 3; y++) for (let x = 1; x < 5; x++) if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
@@ -593,6 +618,7 @@ check('炸弹自动爆炸', T.bombs.length === 0);
 
 /* ---- 回归：放炸弹后可以离开，返回被挡 ---- */
 T.startGame('1p');
+T.confirmShop();
 frames(10);
 run(`
   for (let y = 1; y < 3; y++) for (let x = 1; x < 5; x++) if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
@@ -660,7 +686,9 @@ if (GI) {
 
   // A 确认 → 双人开局
   press(pad1, 0); frames(1); lift(pad1, 0); frames(1);
-  check('A 键确认进入双人', T.game.state === 'playing' && T.game.mode === '2p' && T.players.length === 2);
+  check('A 键确认进入双人商店', T.game.state === 'shop' && T.game.mode === '2p' && T.players.length === 2);
+  press(pad1, 9); frames(1); lift(pad1, 9); frames(1);
+  check('Start 离开商店进入战斗', T.game.state === 'playing');
   check('确认开局当帧不误放弹', T.bombs.length === 0);
 
   run(`
@@ -736,6 +764,7 @@ if (GI) {
 
   // 单人：① → P1
   T.startGame('1p');
+T.confirmShop();
   frames(3);
   GI.injectPads([pad1]);
   frames(1);
@@ -750,6 +779,32 @@ if (GI) {
   GI.injectPads(null);
   frames(1);
   check('清空注入后回到零手柄', vm.runInContext('Game.debug().gamepads.count', sandbox) === 0);
+}
+
+/* ---- 关前商店 ---- */
+section('关前商店');
+{
+  const shopCfg = vm.runInContext('({ SHOP_START_SCORE, SHOP_PRICES, MAX_BOMBS, CLOCK_TIME, BASE_SPEED })', sandbox);
+  T.startGame('1p');
+  check('开局进入商店', T.game.state === 'shop');
+  check('开局补给可买炸弹', T.players[0].score === shopCfg.SHOP_START_SCORE && T.shopCanBuy(T.players[0], 'B'));
+  const before = T.players[0].score;
+  check('购买炸弹成功', T.buyShopItem(0, 'B') && T.players[0].maxBombs === 2
+    && T.players[0].score === before - shopCfg.SHOP_PRICES.B);
+  T.players[0].maxBombs = shopCfg.MAX_BOMBS;
+  check('满级拒买炸弹', !T.shopCanBuy(T.players[0], 'B') && !T.buyShopItem(0, 'B'));
+  check('购买时钟先挂起', T.buyShopItem(0, 'C') && T.players[0].pendingClock === 1 && T.game.freezeT === 0);
+  T.confirmShop();
+  check('开战时钟生效', T.game.state === 'playing' && T.game.freezeT === shopCfg.CLOCK_TIME);
+
+  T.startGame('2p');
+  const p2 = T.players[1].score;
+  T.players[0].score = 0;
+  check('不能花对方的分', !T.buyShopItem(0, 'F') && T.players[1].score === p2);
+  T.players[0].score = shopCfg.SHOP_START_SCORE;
+  check('双人各自购买', T.buyShopItem(0, 'F') && T.buyShopItem(1, 'S')
+    && T.players[0].range === 2 && T.players[1].speed > shopCfg.BASE_SPEED);
+  T.confirmShop();
 }
 
 /* ---- HTML / 交付检查 ---- */
@@ -775,11 +830,17 @@ check('README.md 存在', fs.readFileSync(path.join(__dirname, 'README.md'), 'ut
   const audio = fs.readFileSync(path.join(__dirname, 'js/audio.js'), 'utf8');
   check('音效含新增方法',
     ['brick', 'detonate', 'freeze', 'pause', 'over', 'respawn', 'frenzy', 'bump', 'fuse',
-      'pickupGold', 'pickupStar', 'pickupLife'].every(n => audio.includes(n + '(')));
+      'pickupGold', 'pickupStar', 'pickupLife', 'shopBuy'].every(n => audio.includes(n + '(')));
   const gpSrc = fs.readFileSync(path.join(__dirname, 'js/gamepad.js'), 'utf8');
   check('手柄模块含双手柄与注入接口',
     gpSrc.includes('双手柄') && gpSrc.includes('injectPads') && gpSrc.includes('bombEdge'));
   check('HTML 含手柄提示节点', html.includes('id="gp-toast"') && html.includes('id="gp-tip"'));
+  check('HTML 含关前商店', html.includes('id="ov-shop"') && html.includes('id="btn-shop-go"'));
+  const css = fs.readFileSync(path.join(__dirname, 'style.css'), 'utf8');
+  const shopCardRule = (css.match(/\.shop-card\s*\{[^}]*\}/) || [''])[0];
+  const shopPanelsRule = (css.match(/\.shop-panels\s*\{[^}]*\}/) || [''])[0];
+  check('商店卡片上限取战场高度', /max-height:\s*calc\(100% - \d+px\)/.test(shopCardRule));
+  check('商店列表滚动不连锁页面', /overscroll-behavior:\s*contain/.test(shopPanelsRule));
 }
 
 console.log(`\n通过 ${pass} · 失败 ${fail}`);

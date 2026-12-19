@@ -23,9 +23,9 @@ const PLAYER_SPAWN = [
 
 /* ---------------- 状态 ---------------- */
 const game = {
-  state: 'title',   // title | playing | paused | over | clear
+  state: 'title',   // title | shop | playing | paused | over | clear
   mode: '1p',       // 1p | 2p
-  score: 0,
+  score: 0,         // 两人得分之和（结算用）
   levelNo: 1,
   time: 0,          // 动画时钟（秒）
   timeLeft: LEVEL_TIME,
@@ -44,6 +44,7 @@ let droppedPowerups = [];
 let chainQueue = [];
 let keys = {};
 let titleIdx = 0;             // 标题/结算遮罩选中项：0 单人 · 1 双人
+let shopSel = [0, 0];         // 各玩家商店选中下标
 let gpSeen = 0;               // 已见手柄数（连接提示去重）
 let gpToastTimer = 0;
 let gpTextCache = "";
@@ -119,6 +120,9 @@ function makePlayer(id, keep) {
     moving: false,
     alive: true,
     lives: START_LIVES,
+    score: SHOP_START_SCORE,
+    pendingClock: 0,   // 商店买下的时钟，开战才冻结
+    pendingStar: 0,    // 商店买下的星星，开战才无敌
     deathT: 0,
     maxBombs: 1,
     range: BASE_RANGE,
@@ -145,8 +149,22 @@ function makePlayer(id, keep) {
     p.kick = keep.kick;
     p.pierce = keep.pierce;
     p.lives = keep.lives;
+    p.score = keep.score;
   }
   return p;
+}
+
+function addScore(ownerId, n) {
+  const p = players[ownerId];
+  if (!p || !n) return;
+  p.score = (p.score || 0) + n;
+  syncScore();
+}
+
+function syncScore() {
+  let sum = 0;
+  for (const p of players) sum += p.score || 0;
+  game.score = sum;
 }
 
 function respawnPlayer(p) {
@@ -296,6 +314,7 @@ function loadLevel(newGame, keepRemote) {
     players.push(p);
   }
   enemies = spawnEnemies(game.levelNo);
+  syncScore();
   FX.reset && FX.reset();
 }
 
@@ -487,7 +506,7 @@ function enterBombTile(b) {
     return;
   }
   for (const e of enemies) {
-    if (e.alive && tileOfPos(e.x) === b.tx && tileOfPos(e.y) === b.ty) killEnemy(e);
+    if (e.alive && tileOfPos(e.x) === b.tx && tileOfPos(e.y) === b.ty) killEnemy(e, b.ownerId);
   }
 }
 
@@ -623,18 +642,25 @@ function updatePlayerDeaths(dt) {
 }
 
 /* ---------------- 炸弹 & 火焰 ---------------- */
-function addFlame(tx, ty) {
-  if (!flames.some(f => f.tx === tx && f.ty === ty)) flames.push({ tx, ty, t: FLAME_TIME });
+function addFlame(tx, ty, ownerId) {
+  if (!flames.some(f => f.tx === tx && f.ty === ty)) {
+    flames.push({ tx, ty, t: FLAME_TIME, ownerId: ownerId == null ? 0 : ownerId });
+  }
 }
 
-function breakBrick(tx, ty, byBomb) {
+function flameOwnerAt(tx, ty) {
+  const f = flames.find(fl => fl.tx === tx && fl.ty === ty);
+  return f && f.ownerId != null ? f.ownerId : 0;
+}
+
+function breakBrick(tx, ty, byBomb, ownerId) {
   if (Level.cell(tx, ty) !== CELL.BRICK) return;
   const wasHiddenExit = Level.isExit(tx, ty) && !Level.exit().revealed;
   Level.removeBrick(tx, ty);
   if (Render.updateTile) Render.updateTile(tx, ty, CELL.FLOOR);
   Sfx.throttled('brick', 0.05);
   if (wasHiddenExit) Sfx.reveal();
-  if (byBomb) game.score += 10;
+  if (byBomb) addScore(ownerId == null ? 0 : ownerId, 10);
   FX.debris && FX.debris(tx + 0.5, ty + 0.5, 6, '#c4693a');
   const p = Level.pickupAt(tx, ty);
   if (p) droppedPowerups.push({ tx, ty, type: p });
@@ -660,7 +686,7 @@ function explode(b) {
   Sfx.boom();
   FX.shake && FX.shake(4, 16);
   FX.explosion && FX.explosion(ox + 0.5, oy + 0.5, false, '#ffb02e');
-  addFlame(ox, oy);  onHazardBombed(ox, oy);
+  addFlame(ox, oy, b.ownerId);  onHazardBombed(ox, oy);
   const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   for (const [dx, dy] of dirs) {
     for (let s = 1; s <= b.range; s++) {
@@ -668,10 +694,10 @@ function explode(b) {
       if (tx < 0 || ty < 0 || tx >= COLS || ty >= ROWS) break;
       const c = Level.cell(tx, ty);
       if (c === CELL.HARD) break;
-      addFlame(tx, ty);
+      addFlame(tx, ty, b.ownerId);
       onHazardBombed(tx, ty);
       if (c === CELL.BRICK) {
-        breakBrick(tx, ty, true);
+        breakBrick(tx, ty, true, b.ownerId);
         if (!b.pierce) break;
         continue;   // 穿刺弹：火势贯穿软砖继续延伸
       }
@@ -692,15 +718,18 @@ function flameDamage() {
   for (const p of players) {
     if (p.alive && p.invuln <= 0 && p.starT <= 0 && !p.flamePass && hurt(hitbox(p.x, p.y))) killPlayer(p);
   }
-  for (const e of enemies)
-    if (e.alive && hurt(hitbox(e.x, e.y))) killEnemy(e);
+  for (const e of enemies) {
+    if (!e.alive || !hurt(hitbox(e.x, e.y))) continue;
+    const tx = tileOfPos(e.x), ty = tileOfPos(e.y);
+    killEnemy(e, flameOwnerAt(tx, ty));
+  }
 }
 
-function killEnemy(e) {
+function killEnemy(e, ownerId) {
   if (!e.alive) return;
   e.alive = false;
   e.dieT = 0;
-  game.score += e.score || 100;
+  addScore(ownerId == null ? 0 : ownerId, e.score || 100);
   Sfx.kill();
   toast('+' + (e.score || 100), e.x + 0.5, e.y, '#ffe873');
   FX.explosion && FX.explosion(e.x + 0.5, e.y + 0.5, false, ENEMY[e.kind] ? ENEMY[e.kind].color : '#e84545');
@@ -804,7 +833,7 @@ function enemyTouchPlayer() {
       if (!e.alive) continue;
       if (rectsOverlap(ph, hitbox(e.x, e.y))) {
         if (p.starT > 0) {
-          killEnemy(e);          // 星星无敌：撞敌即灭
+          killEnemy(e, p.id);    // 星星无敌：撞敌即灭
         } else {
           killPlayer(p);
           break;
@@ -815,12 +844,15 @@ function enemyTouchPlayer() {
 }
 
 /* ---------------- 道具 ---------------- */
-function applyPowerup(p, type, tx, ty) {
-  if (type === 'G') Sfx.pickupGold();
-  else if (type === 'I') Sfx.pickupStar();
-  else if (type === 'L') Sfx.pickupLife();
-  else Sfx.pickup();
-  game.score += type === 'G' ? GOLD_SCORE : 50;   // 金币本身就是奖励，不叠基础分
+function applyPowerup(p, type, tx, ty, opt) {
+  const shop = !!(opt && opt.shop);
+  if (!shop) {
+    if (type === 'G') Sfx.pickupGold();
+    else if (type === 'I') Sfx.pickupStar();
+    else if (type === 'L') Sfx.pickupLife();
+    else Sfx.pickup();
+    addScore(p.id, type === 'G' ? GOLD_SCORE : 50);   // 金币本身就是奖励，不叠基础分
+  }
   let text;
   if (type === 'B') {
     p.maxBombs = Math.min(p.maxBombs + 1, MAX_BOMBS);
@@ -897,7 +929,7 @@ function checkExit() {
 
     const bonus = Math.floor(Math.max(0, game.timeLeft) * 2) + 500;
     game.clearBonus = bonus;
-    game.score += bonus;
+    for (const q of players) addScore(q.id, bonus);
     for (const q of players) {
       if (q.lives < MAX_LIVES) q.lives++;
       // 出局玩家过关后给 1 命并带回：下一关 loadLevel 会重建
@@ -1012,8 +1044,7 @@ function updateClear(dt) {
       if (!p.alive && p.lives > 0) p.alive = true;
     }
     loadLevel(false, true);
-    game.state = 'playing';
-    Bgm.play('play');
+    openShop();
   }
 }
 
@@ -1026,7 +1057,7 @@ function render() {
     return;
   }
   // paused：战场静止渲染（不转相机）；clear 沿用战斗视角 + 过关横幅
-  const off = game.state === 'paused'
+  const off = (game.state === 'paused' || game.state === 'shop')
     ? { x: 0, y: 0 }
     : (FX.shakeOffset ? FX.shakeOffset() : { x: 0, y: 0 });
   if (Render.beginFrame) Render.beginFrame(off);
@@ -1090,25 +1121,27 @@ function updateHud() {
   const spec = p => {
     if (!p) return '';
     const bits = [];
-    if (p.remote) bits.push('R');
-    if (p.wallPass) bits.push('W');
-    if (p.bombPass) bits.push('P');
-    if (p.flamePass) bits.push('V');
-    if (p.kick) bits.push('K');
-    if (p.pierce) bits.push('X');
+    if (p.remote) bits.push('遥控');
+    if (p.wallPass) bits.push('穿墙');
+    if (p.bombPass) bits.push('穿弹');
+    if (p.flamePass) bits.push('防火');
+    if (p.kick) bits.push('拳套');
+    if (p.pierce) bits.push('穿刺');
     if (p.starT > 0) bits.push('★' + Math.ceil(p.starT));
     return bits.join(' ') || '—';
   };
   const s = [
     game.score, game.levelNo, tLeft, game.mode, Math.ceil(game.freezeT),
     Bgm.getMuted() ? 1 : 0,
-    p1 ? [p1.lives, p1.maxBombs, p1.range, spec(p1)].join(',') : '',
-    p2 ? [p2.lives, p2.maxBombs, p2.range, spec(p2)].join(',') : '',
+    p1 ? [p1.score, p1.lives, p1.maxBombs, p1.range, spec(p1)].join(',') : '',
+    p2 ? [p2.score, p2.lives, p2.maxBombs, p2.range, spec(p2)].join(',') : '',
   ].join('|');
   if (s === hudCache) return;
   hudCache = s;
 
-  $('score').textContent = game.score;
+  $('score').textContent = game.mode === '2p' && p1 && p2
+    ? (p1.score + ' / ' + p2.score)
+    : String(p1 ? p1.score : game.score);
   $('level').textContent = game.levelNo;
   const timeEl = $('time');
   if (timeEl) {
@@ -1123,14 +1156,17 @@ function updateHud() {
     const bombsEl = $(prefix + '-bombs');
     const rangeEl = $(prefix + '-range');
     const remoteEl = $(prefix + '-remote');
+    const scoreEl = $(prefix + '-score');
     if (!livesEl) return;
     if (!p) {
       livesEl.textContent = '';
       if (bombsEl) bombsEl.textContent = '';
       if (rangeEl) rangeEl.textContent = '';
       if (remoteEl) remoteEl.textContent = '—';
+      if (scoreEl) scoreEl.textContent = '';
       return;
     }
+    if (scoreEl) scoreEl.textContent = p.score;
     livesEl.textContent = '❤'.repeat(Math.max(0, p.lives)) || '—';
     if (bombsEl) bombsEl.textContent = p.maxBombs;
     if (rangeEl) rangeEl.textContent = p.range;
@@ -1158,6 +1194,7 @@ function activateTitle() {
 }
 
 function showOverlay(kind) {
+  hideShop();
   overlay.classList.remove('hidden');
   const dual = ovBtn2;
   if (kind === 'title') {
@@ -1168,7 +1205,7 @@ function showOverlay(kind) {
       '手柄：十字键/摇杆移动 · A 放炸弹 · B 引爆 · Start 暂停<br>' +
       '道具：B炸弹 F火力 S移速 R遥控 W穿墙 P穿弹 V防火 C时钟 L生命<br>' +
       '奖励：K拳套(踢弹) X穿刺弹 ★无敌星 G金币<br>' +
-      '消灭全部敌人后踩<strong>出口门</strong>过关 · <strong>M</strong> 静音';
+      '每关开战前用自己的得分补给 · 消灭全部敌人后踩<strong>出口门</strong>过关 · <strong>M</strong> 静音';
     ovBtn.textContent = '单人游戏';
     if (dual) {
       dual.style.display = '';
@@ -1179,7 +1216,10 @@ function showOverlay(kind) {
     Bgm.play('title');
   } else if (kind === 'over') {
     ovTitle.textContent = '游戏结束';
-    ovText.innerHTML = '最终得分 <b>' + game.score + '</b><br>到达关卡 ' + game.levelNo;
+    ovText.innerHTML = '最终得分 <b>' + game.score + '</b>'
+      + (game.mode === '2p' && players[0] && players[1]
+        ? '（P1 ' + players[0].score + ' · P2 ' + players[1].score + '）' : '')
+      + '<br>到达关卡 ' + game.levelNo;
     ovBtn.textContent = '再来一局';
     if (dual) {
       dual.style.display = '';
@@ -1198,6 +1238,229 @@ function showOverlay(kind) {
 }
 function hideOverlay() { overlay.classList.add('hidden'); }
 
+function shopOverlay() { return $('ov-shop'); }
+
+function hideShop() {
+  const el = shopOverlay();
+  if (el) el.classList.add('hidden');
+}
+
+function shopCols() {
+  if (game.mode === '2p') return 4;
+  const narrow = typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth < 720;
+  return narrow ? 4 : 6;
+}
+
+function speedLevel(p) {
+  return Math.round(((p && p.speed) - BASE_SPEED) / SPEED_STEP) + 1;
+}
+
+function shopOwned(p, type) {
+  if (!p) return false;
+  if (type === 'R') return !!p.remote;
+  if (type === 'W') return !!p.wallPass;
+  if (type === 'P') return !!p.bombPass;
+  if (type === 'V') return !!p.flamePass;
+  if (type === 'K') return !!p.kick;
+  if (type === 'X') return !!p.pierce;
+  if (type === 'C') return !!p.pendingClock;
+  if (type === 'I') return !!p.pendingStar;
+  return false;
+}
+
+function shopMaxed(p, type) {
+  if (!p) return false;
+  if (type === 'B') return p.maxBombs >= MAX_BOMBS;
+  if (type === 'F') return p.range >= MAX_RANGE;
+  if (type === 'S') return p.speed >= MAX_SPEED;
+  if (type === 'L') return p.lives >= MAX_LIVES;
+  return false;
+}
+
+function shopLoadoutText(p) {
+  if (!p) return '';
+  const owned = [];
+  if (p.remote) owned.push('遥控');
+  if (p.wallPass) owned.push('穿墙');
+  if (p.bombPass) owned.push('穿弹');
+  if (p.flamePass) owned.push('防火');
+  if (p.kick) owned.push('拳套');
+  if (p.pierce) owned.push('穿刺');
+  if (p.pendingClock) owned.push('时钟(开战)');
+  if (p.pendingStar) owned.push('星星(开战)');
+  return '炸弹 ' + p.maxBombs + '/' + MAX_BOMBS
+    + ' · 火力 ' + p.range + '/' + MAX_RANGE
+    + ' · 移速 ' + speedLevel(p)
+    + ' · 生命 ' + p.lives
+    + '<br>已有 ' + (owned.length ? owned.join(' ') : '无');
+}
+
+function shopDescText(type) {
+  return (SHOP_NAMES[type] || type) + '：' + (SHOP_DESC[type] || '');
+}
+
+function shopCanBuy(p, type) {
+  if (!p || !type) return false;
+  const price = SHOP_PRICES[type] || 0;
+  if (price <= 0 || (p.score || 0) < price) return false;
+  if (type === 'B') return p.maxBombs < MAX_BOMBS;
+  if (type === 'F') return p.range < MAX_RANGE;
+  if (type === 'S') return p.speed < MAX_SPEED;
+  if (type === 'L') return p.lives < MAX_LIVES;
+  if (type === 'R') return !p.remote;
+  if (type === 'W') return !p.wallPass;
+  if (type === 'P') return !p.bombPass;
+  if (type === 'V') return !p.flamePass;
+  if (type === 'K') return !p.kick;
+  if (type === 'X') return !p.pierce;
+  if (type === 'C') return !p.pendingClock;
+  if (type === 'I') return !p.pendingStar;
+  return false;
+}
+
+function shopIconURL(type) {
+  if (typeof Bombers3D !== 'undefined' && Bombers3D.powerupIconURL) return Bombers3D.powerupIconURL(type);
+  return '';
+}
+
+function buyShopItem(playerIdx, type) {
+  if (game.state !== 'shop') return false;
+  const p = players[playerIdx];
+  if (!shopCanBuy(p, type)) return false;
+  p.score -= SHOP_PRICES[type];
+  syncScore();
+  if (type === 'C') p.pendingClock = 1;
+  else if (type === 'I') p.pendingStar = 1;
+  else applyPowerup(p, type, p.spawnTx, p.spawnTy, { shop: true });
+  Sfx.shopBuy();
+  refreshShopUi();
+  hudCache = '';
+  updateHud();
+  return true;
+}
+
+function shopBuyFor(playerIdx) {
+  if (game.state !== 'shop') return;
+  const type = SHOP_ORDER[shopSel[playerIdx] || 0];
+  if (!buyShopItem(playerIdx, type)) Sfx.bump();
+}
+
+function moveShopSel(playerIdx, delta, vertical) {
+  const cols = shopCols();
+  const max = SHOP_ORDER.length - 1;
+  let s = shopSel[playerIdx] || 0;
+  if (vertical) s = Math.max(0, Math.min(max, s + delta * cols));
+  else s = Math.max(0, Math.min(max, s + delta));
+  shopSel[playerIdx] = s;
+  highlightShopSel(playerIdx);
+}
+
+function highlightShopSel(playerIdx) {
+  const panel = $('shop-panel-' + playerIdx);
+  if (!panel || !panel.querySelectorAll) return;
+  const nodes = panel.querySelectorAll('.shop-item');
+  const sel = shopSel[playerIdx] || 0;
+  for (let i = 0; i < nodes.length; i++) nodes[i].classList.toggle('selected', i === sel);
+  const desc = panel.querySelector('.shop-desc');
+  if (desc) desc.textContent = shopDescText(SHOP_ORDER[sel]);
+}
+
+function buildShopPanel(playerIdx) {
+  const p = players[playerIdx];
+  const panel = document.createElement('div');
+  panel.className = 'shop-panel p' + (playerIdx + 1);
+  panel.id = 'shop-panel-' + playerIdx;
+
+  const head = document.createElement('div');
+  head.className = 'shop-panel-head';
+  head.innerHTML = '<span class="who">玩家' + (playerIdx + 1) + '</span>'
+    + '<span>得分 <b>' + (p ? p.score : 0) + '</b></span>'
+    + '<div class="shop-loadout">' + shopLoadoutText(p) + '</div>';
+  panel.appendChild(head);
+  const sel = shopSel[playerIdx] || 0;
+  const desc = document.createElement('div');
+  desc.className = 'shop-desc';
+  desc.textContent = shopDescText(SHOP_ORDER[sel]);
+  panel.appendChild(desc);
+
+  const grid = document.createElement('div');
+  grid.className = 'shop-grid';
+  grid.style.gridTemplateColumns = 'repeat(' + shopCols() + ', 1fr)';
+  for (let i = 0; i < SHOP_ORDER.length; i++) {
+    const type = SHOP_ORDER[i];
+    const price = SHOP_PRICES[type] || 0;
+    const can = shopCanBuy(p, type);
+    const owned = shopOwned(p, type);
+    const maxed = shopMaxed(p, type);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'shop-item' + (i === sel ? ' selected' : '') + (owned ? ' owned' : '') + (can ? '' : ' disabled');
+    const icon = shopIconURL(type);
+    const tag = owned ? '已有' : (maxed ? '满级' : String(price));
+    btn.innerHTML = (icon ? '<img class="ic" src="' + icon + '" alt="">' : '')
+      + '<span class="nm">' + (SHOP_NAMES[type] || type) + '</span>'
+      + '<span class="pr">' + tag + '</span>';
+    btn.addEventListener('mouseenter', () => {
+      shopSel[playerIdx] = i;
+      highlightShopSel(playerIdx);
+    });
+    btn.addEventListener('click', () => {
+      shopSel[playerIdx] = i;
+      shopBuyFor(playerIdx);
+    });
+    grid.appendChild(btn);
+  }
+  panel.appendChild(grid);
+  return panel;
+}
+
+function refreshShopUi() {
+  const root = $('shop-panels');
+  if (!root) return;
+  root.className = 'shop-panels' + (game.mode === '2p' ? ' duo' : ' solo');
+  root.innerHTML = '';
+  const n = playerCount();
+  for (let i = 0; i < n; i++) root.appendChild(buildShopPanel(i));
+  const hint = $('shop-hint');
+  if (hint) {
+    hint.textContent = game.mode === '2p'
+      ? 'P1 方向键/空格购买 · P2 WASD/F 购买 · 回车开战'
+      : '方向键或 WASD 选择 · 空格购买 · 回车开战';
+  }
+}
+
+function openShop() {
+  game.state = 'shop';
+  shopSel = [0, 0];
+  hideOverlay();
+  const el = shopOverlay();
+  if (el) el.classList.remove('hidden');
+  refreshShopUi();
+  hudCache = '';
+  updateHud();
+  Bgm.stop();
+}
+
+function confirmShop() {
+  if (game.state !== 'shop') return;
+  for (const p of players) {
+    if (p.pendingClock) {
+      game.freezeT = Math.max(game.freezeT, CLOCK_TIME);
+      p.pendingClock = 0;
+      Sfx.freeze();
+    }
+    if (p.pendingStar) {
+      p.starT = Math.max(p.starT || 0, STAR_TIME);
+      p.pendingStar = 0;
+    }
+  }
+  hideShop();
+  game.state = 'playing';
+  Bgm.play('play');
+  hudCache = '';
+  updateHud();
+}
+
 function startGame(mode) {
   Sfx.start();
   game.mode = mode === '2p' ? '2p' : '1p';
@@ -1205,8 +1468,7 @@ function startGame(mode) {
   game.levelNo = 1;
   loadLevel(true);
   hideOverlay();
-  game.state = 'playing';
-  Bgm.play('play');
+  openShop();
   hudCache = '';
   updateHud();
   if (typeof GamepadInput !== "undefined") refreshGamepadUi(GamepadInput.count());
@@ -1263,6 +1525,24 @@ function onKeyDown(e) {
     updateHud();
   }
 
+  if (game.state === 'shop') {
+    const p1Keys = game.mode === '1p';
+    if (k === 'arrowleft' || (p1Keys && k === 'a')) { moveShopSel(0, -1, false); Sfx.menuSelect(); }
+    if (k === 'arrowright' || (p1Keys && k === 'd')) { moveShopSel(0, 1, false); Sfx.menuSelect(); }
+    if (k === 'arrowup' || (p1Keys && k === 'w')) { moveShopSel(0, -1, true); Sfx.menuSelect(); }
+    if (k === 'arrowdown' || (p1Keys && k === 's')) { moveShopSel(0, 1, true); Sfx.menuSelect(); }
+    if (k === ' ' || k === 'j') shopBuyFor(0);
+    if (game.mode === '2p') {
+      if (k === 'a') { moveShopSel(1, -1, false); Sfx.menuSelect(); }
+      if (k === 'd') { moveShopSel(1, 1, false); Sfx.menuSelect(); }
+      if (k === 'w') { moveShopSel(1, -1, true); Sfx.menuSelect(); }
+      if (k === 's') { moveShopSel(1, 1, true); Sfx.menuSelect(); }
+      if (k === 'f') shopBuyFor(1);
+    }
+    if (k === 'enter') confirmShop();
+    return;
+  }
+
   if (game.state === 'playing') {
     const bomber = playerForBombKey(k);
     if (bomber && bomber.alive) {
@@ -1289,6 +1569,7 @@ function onKeyDown(e) {
     togglePause();
   }
   if (k === ' ' && game.state === 'title') startGame('1p');
+  // 商店里的空格已在上方购买并 return
   if (k === '2' && (game.state === 'title' || game.state === 'over')) startGame('2p');
   if (k === '1' && (game.state === 'title' || game.state === 'over')) startGame('1p');
 }
@@ -1327,6 +1608,22 @@ function handleGamepad(ev) {
     Bgm.toggleMute();
     hudCache = "";
     updateHud();
+  }
+  if (game.state === "shop") {
+    if (ev.back || ev.start) { confirmShop(); return; }
+    const n = playerCount();
+    for (let pi = 0; pi < n; pi++) {
+      const gp = game.mode === "2p" ? pi : 0;
+      if (typeof GamepadInput === "undefined" || !GamepadInput.slotState) continue;
+      const st = GamepadInput.slotState(gp);
+      if (!st) continue;
+      if (st.impulse === 3) { moveShopSel(pi, -1, false); Sfx.menuSelect(); }
+      if (st.impulse === 1) { moveShopSel(pi, 1, false); Sfx.menuSelect(); }
+      if (st.impulse === 0) { moveShopSel(pi, -1, true); Sfx.menuSelect(); }
+      if (st.impulse === 2) { moveShopSel(pi, 1, true); Sfx.menuSelect(); }
+      if (st.edges && (st.edges.A || st.edges.X)) shopBuyFor(pi);
+    }
+    return;
   }
   if (ev.start && (game.state === "playing" || game.state === "paused")) {
     togglePause();
@@ -1384,13 +1681,13 @@ function bindEvents() {
     Sfx.unlock();
     Sfx.menuSelect();
     if (game.state === 'paused') togglePause();
-    else { titleSelect(0); startGame('1p'); }
+    else if (game.state === 'title' || game.state === 'over') { titleSelect(0); startGame('1p'); }
   });
   if (ovBtn2) {
     ovBtn2.addEventListener('click', () => {
       Sfx.unlock();
       Sfx.menuSelect();
-      if (game.state === 'paused') return;
+      if (game.state === 'paused' || game.state === 'shop') return;
       titleSelect(1);
       startGame('2p');
     });
@@ -1420,6 +1717,13 @@ function bindEvents() {
     btn.addEventListener('pointercancel', up);
     btn.addEventListener('pointerleave', up);
   });
+  const shopGo = document.getElementById('btn-shop-go');
+  if (shopGo) {
+    shopGo.addEventListener('click', () => {
+      Sfx.unlock();
+      confirmShop();
+    });
+  }
   const tBomb = document.getElementById('t-bomb');
   if (tBomb) {
     tBomb.addEventListener('pointerdown', e => {
@@ -1490,6 +1794,7 @@ const Game = {
   init,
   startGame,
   togglePause,
+  confirmShop,
   debug: () => ({
     get state() { return game.state; },
     get mode() { return game.mode; },
@@ -1515,5 +1820,9 @@ const Game = {
     update,
     updateClear,
     loadLevel,
+    confirmShop,
+    buyShopItem,
+    shopCanBuy,
+    get shopSel() { return shopSel; },
   }),
 };

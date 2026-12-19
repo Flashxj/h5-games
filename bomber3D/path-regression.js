@@ -26,6 +26,7 @@ function el(id) {
       id, textContent: '', innerHTML: '', width: 0, height: 0, style: {}, dataset: {},
       children: [], classList: { add: noop, remove: noop, toggle: noop, contains: () => false },
       addEventListener: noop, removeEventListener: noop, appendChild: noop,
+      querySelectorAll: () => [],
       getContext: () => ({}), insertAdjacentHTML: noop,
       getBoundingClientRect: () => ({ left: 0, top: 0, width: 600, height: 520 }),
     };
@@ -65,7 +66,7 @@ for (const f of ['config.js', 'audio.js', 'level.js', 'levelmap.js', 'gamepad.js
 }
 vm.runInContext(`
   Game.init();
-  __t = { game, keys, startGame, placeBomb, update,
+  __t = { game, keys, startGame, confirmShop, placeBomb, update,
     get players(){return players}, get bombs(){return bombs}, get flames(){return flames},
     get enemies(){return enemies} };
 `, sandbox);
@@ -81,6 +82,7 @@ function frames(n, stepMs = 16) {
 
 /* ============ 场景一：水平走廊往返 ============ */
 T.startGame('1p');
+T.confirmShop();
 frames(5);
 
 /* 走廊选 y=3（奇数行，无石柱）。清上下邻行的干扰：
@@ -182,6 +184,7 @@ console.log('  去程到达 x =', run('(+players[0].x).toFixed(2)'),
 
 /* ============ 场景二：遥控弹主人死亡必须引爆 ============ */
 T.startGame('1p');
+T.confirmShop();
 frames(5);
 run(`
   for (let y = 1; y < 4; y++) for (let x = 1; x < 6; x++)
@@ -202,6 +205,7 @@ check('爆炸真实发生（有火焰）', run('flames.length > 0'));
 
 /* ============ 场景三：垂直走廊往返 ============ */
 T.startGame('1p');
+T.confirmShop();
 frames(5);
 run(`
   /* 垂直走廊选 x=3（奇数列）。y=1..8，玩家站立的 (3,1) 留空地 */
@@ -250,6 +254,7 @@ console.log('  垂直返程回到 y =', minY.toFixed(2));
 
 /* ============ 场景四：半格偏离仍能滑入空通道 ============ */
 T.startGame('1p');
+T.confirmShop();
 frames(5);
 run(`
   for (let y = 1; y < ROWS - 1; y++)

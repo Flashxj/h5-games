@@ -177,6 +177,135 @@ html, body {
   transform: translateY(-1px);
 }
 
+/* ---------- 关前商店 ---------- */
+#ov-shop {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 14, 8, 0.62);
+  backdrop-filter: blur(3px);
+  z-index: 6;
+}
+#ov-shop.hidden { display: none; }
+.shop-card {
+  width: min(860px, 96%);
+  max-height: calc(100% - 24px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 8px 12px 8px;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.6);
+  text-align: center;
+}
+.shop-card h2 {
+  font-size: 18px;
+  letter-spacing: 2px;
+  color: var(--gold);
+  margin-bottom: 4px;
+  flex: none;
+}
+.shop-panels {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.shop-panel {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px;
+  background: rgba(8, 14, 8, 0.45);
+  text-align: left;
+}
+.shop-panel.p1 { border-color: rgba(47, 107, 255, 0.45); }
+.shop-panel.p2 { border-color: rgba(255, 138, 61, 0.45); }
+.shop-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: baseline;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: #a8c8a0;
+}
+.shop-loadout {
+  flex: 1 0 100%;
+  line-height: 1.45;
+  color: #d5e8cc;
+}
+.shop-panel-head .who { font-weight: 800; }
+.shop-panel.p1 .who { color: #8fb4ff; }
+.shop-panel.p2 .who { color: #ffb07a; }
+.shop-panel-head b { color: var(--gold); font-variant-numeric: tabular-nums; }
+.shop-grid {
+  display: grid;
+  gap: 4px;
+}
+.shop-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+  padding: 3px 2px 4px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgba(16, 24, 12, 0.9);
+  color: #e8f0e0;
+  cursor: pointer;
+  font: inherit;
+}
+.shop-item .ic { width: 20px; height: 20px; }
+.shop-item .nm { font-size: 11px; font-weight: 700; }
+.shop-item .pr { font-size: 11px; color: var(--gold); font-variant-numeric: tabular-nums; }
+.shop-item.selected {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 1px var(--gold);
+}
+.shop-item.disabled { opacity: 0.38; cursor: not-allowed; }
+.shop-item.owned {
+  opacity: 1;
+  cursor: default;
+  border-color: rgba(126, 224, 255, 0.55);
+  background: rgba(24, 48, 40, 0.95);
+}
+.shop-item.owned .pr { color: var(--green); }
+.shop-desc {
+  margin: 0 0 6px;
+  min-height: 1.4em;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #d5e8cc;
+}
+.shop-hint {
+  font-size: 12px;
+  color: #a8c8a0;
+  margin: 2px 0 4px;
+  flex: none;
+}
+#btn-shop-go {
+  flex: none;
+  align-self: center;
+  font: inherit;
+  font-weight: 700;
+  font-size: 15px;
+  padding: 6px 22px;
+  border-radius: 8px;
+  border: 1px solid #4a8a3a;
+  background: linear-gradient(180deg, #3a7a2a, #2a5a1e);
+  color: #fff;
+  cursor: pointer;
+}
+
 /* ---------- 手柄连接提示 ---------- */
 .gp-toast {
   position: absolute;

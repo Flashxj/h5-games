@@ -106,6 +106,7 @@ const Sfx = (() => {
     respawn() { tone(330, 0.08, 'square', 0.1); tone(494, 0.1, 'square', 0.11, null, 0.08); tone(659, 0.12, 'triangle', 0.1, null, 0.16); },
     reveal() { tone(523, 0.09, 'square', 0.12, 784); tone(784, 0.12, 'square', 0.12, 1046, null, 0.09); },
     menuSelect() { tone(660, 0.06, 'square', 0.12); },
+    shopBuy() { tone(740, 0.06, 'square', 0.12); tone(988, 0.1, 'triangle', 0.12, null, 0.06); },
     /* 同类音效去抖动：短时间重复触发时跳过 */
     _lastAt: {},
     throttled(name, gap) {
