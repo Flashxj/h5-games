@@ -27,15 +27,35 @@ const CLOCK_TIME     = 8;     // 时钟冻结敌人秒数
 const HITBOX_INSET   = 0.125; // 实体碰撞盒内缩（格）：2D 版 40px 格内缩 5px 的等比换算
 const MAX_TICK_STEPS = 6;     // 单帧逻辑步上限（防堆积）
 
-/* 3D 战斗相机（scene.js 整图精确取景）：旧实现按「跨度 × 系数」估算相机距离，
-   地图只占画布约 55%、四周留白过大；改为按视场角/画面宽高比反解相机距离，
-   让整张场地恰好铺满画布（保留少量震屏余量），窗口缩放时自动重取景 */
-const CAM_FOV        = 42;    // 垂直视场角（度）
-const CAM_PITCH_H_K  = 1.05;  // 相机方向高度分量（与后退分量共同决定俯角，沿用原视角）
-const CAM_PITCH_BK_K = 0.78;  // 相机方向后退分量
-const CAM_FILL       = 0.92;  // 地图外接矩形占画布短边的比例上限（余量给震屏/HUD 边距）
-const CAM_DIST_MIN   = 12;    // 取景距离下限（防异常宽高比把镜头贴太近）
-const CAM_DIST_MAX   = 60;    // 取景距离上限（防极端竖屏拉太远）
+/* 手柄（对齐 tank3D：纯轮询、双手柄槽位、菜单长按重复） */
+const GP_DEADZONE   = 0.35;  // 摇杆死区
+const GP_NAV_DELAY  = 22;    // 菜单长按首次自动重复（帧 ≈ 0.37s）
+const GP_NAV_RATE   = 7;     // 菜单长按重复间隔（帧 ≈ 0.12s）
+const GP_RUMBLE_BOMB_MS = 50;
+const GP_RUMBLE_BOMB_WEAK = 0.2;
+const GP_RUMBLE_BOMB_STRONG = 0.45;
+const GP_RUMBLE_DETONATE_MS = 70;
+const GP_RUMBLE_DETONATE_WEAK = 0.25;
+const GP_RUMBLE_DETONATE_STRONG = 0.5;
+const GP_RUMBLE_DIE_MS = 320;
+const GP_RUMBLE_DIE_WEAK = 0.4;
+const GP_RUMBLE_DIE_STRONG = 1;
+const GP_TOAST_MS = 2200;    // 手柄连接提示停留
+
+/* 3D 战斗相机（scene.js 按画布宽高比取景，对齐 tank3D 的拉近铺满）：
+   左右与远端墙留在画面内，近端墙贴住下沿；俯角略抬高以免 13 行被压扁，
+   画布宽高比见 style.css --board-aspect，窗口缩放时自动重取景 */
+const CAM_FOV         = 42;    // 垂直视场角（度）
+const CAM_PITCH_H_K   = 1.32;  // 相机方向高度分量（略抬高俯角，减轻 13 行战场被压扁）
+const CAM_PITCH_BK_K  = 0.68;  // 相机方向后退分量
+const CAM_EDGE_PX     = 18;    // 左右/上沿留白（CSS 像素，躲开圆角）
+const CAM_BOTTOM_PX   = 12;    // 近端墙距下沿（CSS 像素）
+const CAM_PAD         = 0.06;  // 取景外扩（格）：包住边界墙外沿
+const CAM_WALL_TOP    = 0.80;  // 取景采样高度：边界墙顶 0.72，略留玩家头顶
+const CAM_LOOK_LO     = 0.34;  // 注视点 Z 搜索下限（相对行数）
+const CAM_LOOK_HI     = 0.74;  // 注视点 Z 搜索上限（相对行数）
+const CAM_DIST_MIN    = 8;     // 取景距离下限
+const CAM_DIST_MAX    = 72;    // 取景距离上限（防极端竖屏拉太远）
 
 /* 3D 场景外观 */
 const FLOOR_COLOR = 0x7ab05c; // 地板纯色（Lambert 单色材质，不再用草地贴图，层次靠阴影与雾）
@@ -65,11 +85,15 @@ const PLAYER_HAT_DARK = ['#1a3a8f', '#a85315'];
 const PLAYER_HAT_REMOTE = ['#1ec98a', '#ffd23f'];
 const PLAYER_HAT_REMOTE_DARK = ['#0e7a55', '#a8812a'];
 
-/* 敌人种类（参考 FC；speed 单位：格/秒） */
+/* 敌人种类（参考 FC；speed 单位：格/秒）
+   ballom/onil/dahl/minvo 不穿砖；ovapi/kondoria/pass/pontan 穿软砖；pontan 仅超时狂暴 */
 const ENEMY = {
-  ballom: { speed: 1.375, score: 100, chase: 0,    through: false, color: '#e84545', foot: '#8f2222' },
-  onil:   { speed: 1.8,   score: 200, chase: 0.55, through: false, color: '#3a9bff', foot: '#1d5a9a' },
-  minvo:  { speed: 2.625, score: 400, chase: 0.35, through: false, color: '#ff9a2e', foot: '#a85f12' },
-  ovapi:  { speed: 1.25,  score: 800, chase: 0.2,  through: true,  color: '#b44cf0', foot: '#6d2a8f' },
-  pontan: { speed: 3.5,   score: 1000, chase: 0.7, through: true,  color: '#ffe873', foot: '#c9a012' },
+  ballom:   { speed: 1.375, score: 100,  chase: 0,    through: false, color: '#e84545', foot: '#8f2222' },
+  onil:     { speed: 1.8,   score: 200,  chase: 0.55, through: false, color: '#3a9bff', foot: '#1d5a9a' },
+  dahl:     { speed: 2.45,  score: 300,  chase: 0.08, through: false, color: '#3dcc6a', foot: '#1f7a3e' },
+  minvo:    { speed: 2.625, score: 400,  chase: 0.35, through: false, color: '#ff9a2e', foot: '#a85f12' },
+  ovapi:    { speed: 1.25,  score: 800,  chase: 0.2,  through: true,  color: '#b44cf0', foot: '#6d2a8f' },
+  kondoria: { speed: 1.7,   score: 900,  chase: 0.6,  through: true,  color: '#3ad0c8', foot: '#1a7a74' },
+  pass:     { speed: 2.85,  score: 1200, chase: 0.75, through: true,  color: '#ff7ab8', foot: '#b03d78' },
+  pontan:   { speed: 3.5,   score: 1000, chase: 0.7,  through: true,  color: '#ffe873', foot: '#c9a012' },
 };

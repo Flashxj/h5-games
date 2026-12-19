@@ -35,8 +35,17 @@ const levelCode = fs.readFileSync(path.join(__dirname, 'js/level.js'), 'utf8');
   check('道具池含 13 种',
     ['B', 'F', 'S', 'R', 'W', 'P', 'V', 'C', 'L', 'K', 'X', 'I', 'G'].every(k => cfg.POWERUP_POOL.includes(k)));
   check('进阶道具参数合法', cfg.STAR_TIME > 0 && cfg.GOLD_SCORE > 0 && cfg.BOMB_KICK_SPEED > 0);
-  check('敌人共 5 种', Object.keys(cfg.ENEMY).length === 5);
-  check('敌人速度分层', cfg.ENEMY.pontan.speed > cfg.ENEMY.minvo.speed && cfg.ENEMY.minvo.speed > cfg.ENEMY.onil.speed);
+  check('敌人共 8 种', Object.keys(cfg.ENEMY).length === 8);
+  check('FC 补齐 Dahl/Kondoria/Pass',
+    cfg.ENEMY.dahl && cfg.ENEMY.kondoria && cfg.ENEMY.pass
+    && cfg.ENEMY.dahl.through === false
+    && cfg.ENEMY.kondoria.through === true
+    && cfg.ENEMY.pass.through === true);
+  check('敌人速度分层',
+    cfg.ENEMY.pontan.speed > cfg.ENEMY.pass.speed
+    && cfg.ENEMY.pass.speed > cfg.ENEMY.minvo.speed
+    && cfg.ENEMY.minvo.speed > cfg.ENEMY.onil.speed
+    && cfg.ENEMY.dahl.speed > cfg.ENEMY.onil.speed);
   check('移速上限 > 初始', cfg.MAX_SPEED > cfg.BASE_SPEED);
 }
 
@@ -114,6 +123,8 @@ const sandbox = {
   Math,
   performance: { now: () => t },
   requestAnimationFrame: cb => { rafCb = cb; return 1; },
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: id => clearTimeout(id),
   addEventListener(type, cb) { (listeners[type] = listeners[type] || []).push(cb); },
   removeEventListener: () => {},
   navigator: { userAgent: 'node' },
@@ -155,7 +166,7 @@ sandbox.FX = stubFX;
 /* ---- 加载逻辑脚本（顺序 = index.html 顺序，跳过 3D 视图层） ----
    vm 同一 context 的脚本共享全局词法环境：config/level/game 的顶层
    const 声明对后续 runInContext 可见（与浏览器 <script> 一致）。 */
-const logicFiles = ['config.js', 'audio.js', 'level.js', 'levelmap.js', 'game.js'];
+const logicFiles = ['config.js', 'audio.js', 'level.js', 'levelmap.js', 'gamepad.js', 'game.js'];
 for (const f of logicFiles) check(`源文件存在: js/${f}`, fs.existsSync(path.join(__dirname, 'js', f)));
 
 for (const f of logicFiles) {
@@ -167,10 +178,11 @@ vm.runInContext(`
   Game.init();
   __test = { game, keys, startGame, placeBomb, update, updateClear, render, loadLevel,
     tryBombAction, detonateRemote, killPlayer, flameDamage, applyPowerup, enemyPassable,
-    blocked, tilesOf, makeEnemy,
+    blocked, tilesOf, makeEnemy, pickEnemyKind,
     get players(){return players}, get enemies(){return enemies},
     get bombs(){return bombs}, get flames(){return flames},
-    get droppedPowerups(){return droppedPowerups} };
+    get droppedPowerups(){return droppedPowerups},
+    get titleIdx(){return titleIdx} };
 `, sandbox);
 const T = sandbox.__test;
 
@@ -459,7 +471,7 @@ check('冻结时敌人不移动', !sandbox.__freezeMoved);
   const pierce = run(`
     (() => {
       for (let x = 1; x < 8; x++) {
-        for (const y of [1, 2]) {
+        for (const y of [1, 3]) {   // y=2 的 (4,2) 是石柱，普通弹对照改走 y=3
           if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
           Level.setBrick(3, y); Level.setBrick(4, y);
         }
@@ -467,14 +479,14 @@ check('冻结时敌人不移动', !sandbox.__freezeMoved);
       players[0].x = 1; players[0].y = 9;
       bombs.length = 0; flames.length = 0;
       bombs.push({ tx: 2, ty: 1, fuse: 0.05, range: 2, remote: false, pierce: true, ownerId: 0 });
-      bombs.push({ tx: 2, ty: 2, fuse: 0.05, range: 2, remote: false, pierce: false, ownerId: 0 });
+      bombs.push({ tx: 2, ty: 3, fuse: 0.05, range: 2, remote: false, pierce: false, ownerId: 0 });
       return true;
     })()
   `);
   frames(30);
   const res = run(`({
     p1: Level.cell(3, 1) !== 2 && Level.cell(4, 1) !== 2,   // 穿刺：两块全碎
-    p0: Level.cell(3, 2) !== 2 && Level.cell(4, 2) === 2,   // 普通：止步第一块
+    p0: Level.cell(3, 3) !== 2 && Level.cell(4, 3) === 2,   // 普通：止步第一块
   })`);
   check('穿刺弹贯穿软砖', pierce && res.p1);
   check('普通弹仍被软砖挡住', res.p0);
@@ -519,11 +531,39 @@ check('冻结时敌人不移动', !sandbox.__freezeMoved);
         if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
       Level.setBrick(2, 1);
       const a = makeEnemy(1, 1, 'ballom', 1);
+      const d = makeEnemy(1, 1, 'dahl', 3);
       const g = makeEnemy(1, 1, 'ovapi', 6);
-      return { solid: !enemyPassable(a, 0), ghost: enemyPassable(g, 0) };
+      const k = makeEnemy(1, 1, 'kondoria', 6);
+      const p = makeEnemy(1, 1, 'pass', 8);
+      return {
+        solid: !enemyPassable(a, 0) && !enemyPassable(d, 0),
+        ghost: enemyPassable(g, 0) && enemyPassable(k, 0) && enemyPassable(p, 0),
+      };
     })()
   `);
   check('砖块阻挡普通怪 / 幽灵可穿', pass.solid && pass.ghost);
+}
+
+/* ---- 高关卡可刷出新增种类 ---- */
+{
+  const seen = run(`
+    (() => {
+      const s = {};
+      for (let i = 0; i < 500; i++) s[pickEnemyKind(10)] = 1;
+      return s;
+    })()
+  `);
+  check('第 10 关可抽到 dahl', !!seen.dahl);
+  check('第 10 关可抽到 kondoria', !!seen.kondoria);
+  check('第 10 关可抽到 pass', !!seen.pass);
+  const early = run(`
+    (() => {
+      const s = {};
+      for (let i = 0; i < 200; i++) s[pickEnemyKind(1)] = 1;
+      return Object.keys(s);
+    })()
+  `);
+  check('第 1 关只刷 Ballom', early.length === 1 && early[0] === 'ballom');
 }
 
 /* ---- 暂停 / 恢复 ---- */
@@ -577,6 +617,141 @@ run('bombs.forEach(b => b.fuse = 0.05)');
 frames(20);
 check('逃离后自己的爆炸不伤己', T.game.state === 'playing' && T.players[0].lives === 3 && T.players[0].alive);
 
+/* ---- 手柄支持（注入虚拟手柄，驱动真实游戏循环全链路）---- */
+section('手柄支持');
+const GI = vm.runInContext('typeof GamepadInput !== "undefined" ? GamepadInput : null', sandbox);
+check('GamepadInput 模块存在', !!GI && typeof GI.poll === 'function');
+
+if (GI) {
+  const mkPad = (idx) => ({
+    index: idx, id: '虚拟手柄 ' + idx, connected: true, mapping: 'standard',
+    buttons: Array.from({ length: 16 }, () => ({ pressed: false, value: 0 })),
+    axes: [0, 0, 0, 0],
+  });
+  const press = (pad, i) => { pad.buttons[i].pressed = true; };
+  const lift = (pad, i) => { pad.buttons[i].pressed = false; };
+  const clearKeys = () => { for (const k of Object.keys(T.keys)) T.keys[k] = false; };
+
+  check('无手柄环境安全降级', vm.runInContext('Game.debug().gamepads.count', sandbox) === 0);
+
+  clearKeys();
+  run("game.state = 'title'; showOverlay('title');");
+  frames(2);
+
+  // 连接瞬间按住 A（浏览器要求按键后才上报手柄）：不应误触发开局
+  const pad1 = mkPad(0);
+  press(pad1, 0);
+  GI.injectPads([pad1]);
+  frames(1);
+  check('手柄连接被检测', vm.runInContext('Game.debug().gamepads.count', sandbox) === 1);
+  check('连接帧按住的 A 不误开局', T.game.state === 'title' && T.titleIdx === 0);
+  lift(pad1, 0);
+  frames(1);
+
+  // 十字键右：选中双人合作
+  press(pad1, 15); frames(1); lift(pad1, 15); frames(1);
+  check('十字键右选中双人', T.titleIdx === 1);
+  press(pad1, 14); frames(1); lift(pad1, 14); frames(1);
+  check('十字键左选中单人', T.titleIdx === 0);
+
+  // 摇杆长按自动重复：右 → 双人
+  pad1.axes[0] = 1; frames(35); pad1.axes[0] = 0; frames(1);
+  check('摇杆长按自动重复导航', T.titleIdx === 1);
+
+  // A 确认 → 双人开局
+  press(pad1, 0); frames(1); lift(pad1, 0); frames(1);
+  check('A 键确认进入双人', T.game.state === 'playing' && T.game.mode === '2p' && T.players.length === 2);
+  check('确认开局当帧不误放弹', T.bombs.length === 0);
+
+  run(`
+    for (let y = 1; y < 4; y++) for (let x = 1; x < 6; x++) if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
+    for (let y = 1; y < 4; y++) for (let x = COLS - 6; x < COLS - 1; x++) if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
+    players[0].x = 1; players[0].y = 1;
+    players[1].x = COLS - 2; players[1].y = 1;
+  `);
+
+  // 双人仅一只手柄：① → P2（P1 留给键盘）
+  const p2x0 = T.players[1].x;
+  const p1x0 = T.players[0].x;
+  pad1.axes[0] = -1; frames(8); pad1.axes[0] = 0; frames(1);
+  check('单手柄驱动 P2 左移', T.players[1].x < p2x0);
+  check('单手柄不影响键盘玩家的 P1', Math.abs(T.players[0].x - p1x0) < 1e-9);
+
+  const p2y0 = T.players[1].y;
+  press(pad1, 13); frames(8); lift(pad1, 13); frames(1);
+  check('十字键驱动 P2 下移', T.players[1].y > p2y0);
+
+  press(pad1, 0); frames(1); lift(pad1, 0); frames(1);
+  check('单手柄 A 键给 P2 放弹', T.bombs.length === 1 && T.bombs[0].ownerId === 1);
+
+  press(pad1, 9); frames(1); lift(pad1, 9); frames(1);
+  check('Start 键暂停', T.game.state === 'paused');
+  press(pad1, 9); frames(1); lift(pad1, 9); frames(1);
+  check('Start 键恢复', T.game.state === 'playing');
+
+  // 双手柄：①→P1 · ②→P2
+  const pad2 = mkPad(1);
+  GI.injectPads([pad1, pad2]);
+  frames(1);
+  check('双手柄连接', vm.runInContext('Game.debug().gamepads.count', sandbox) === 2);
+  run('bombs.length = 0; flames.length = 0; players[0].x = 1; players[0].y = 1; players[1].x = COLS - 2; players[1].y = 1;');
+  const y0b = T.players[0].y;
+  const y1b = T.players[1].y;
+  pad1.axes[1] = 1; frames(8); pad1.axes[1] = 0; frames(1);
+  check('1 号手柄驱动 P1 下移', T.players[0].y > y0b);
+  pad2.axes[1] = 1; frames(8); pad2.axes[1] = 0; frames(1);
+  check('2 号手柄驱动 P2 下移', T.players[1].y > y1b);
+  press(pad1, 0); frames(1); lift(pad1, 0); frames(1);
+  check('1 号手柄 A 键给 P1 放弹', T.bombs.some(b => b.ownerId === 0));
+  press(pad2, 0); frames(1); lift(pad2, 0); frames(1);
+  check('2 号手柄 A 键给 P2 放弹', T.bombs.some(b => b.ownerId === 1));
+
+  // 遥控引爆：B
+  run(`
+    bombs.length = 0; flames.length = 0; chainQueue.length = 0;
+    players[0].remote = true;
+    players[0].x = 1; players[0].y = 1;
+    placeBomb(players[0]);
+  `);
+  press(pad1, 1); frames(1); lift(pad1, 1); frames(8);
+  check('手柄 B 引爆遥控炸弹', T.bombs.length === 0 && T.flames.length > 0);
+
+  // 断开 2 号手柄：回到单手柄→P2
+  GI.injectPads([pad1]);
+  frames(1);
+  check('断开 2 号手柄被检测', vm.runInContext('Game.debug().gamepads.count', sandbox) === 1);
+  run('players[0].x = 1; players[0].y = 1; players[1].x = COLS - 3; players[1].y = 1;');
+  const p2x1 = T.players[1].x;
+  pad1.axes[0] = -1; frames(8); pad1.axes[0] = 0; frames(1);
+  check('单手柄重新驱动 P2', T.players[1].x < p2x1);
+  const p1x1 = T.players[0].x;
+  pad2.axes[0] = 1;
+  frames(8);
+  check('断开的手柄不再驱动 P1', Math.abs(T.players[0].x - p1x1) < 1e-9);
+
+  // 键盘与手柄并存（P1 键盘 + P2 手柄）
+  const p1y1 = T.players[0].y;
+  T.keys['arrowdown'] = true; frames(8); T.keys['arrowdown'] = false; frames(1);
+  check('键盘与手柄输入并存', T.players[0].y > p1y1);
+
+  // 单人：① → P1
+  T.startGame('1p');
+  frames(3);
+  GI.injectPads([pad1]);
+  frames(1);
+  run(`
+    for (let y = 1; y < 4; y++) for (let x = 1; x < 6; x++) if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
+    players[0].x = 1; players[0].y = 1;
+  `);
+  const s1y = T.players[0].y;
+  pad1.axes[1] = 1; frames(8); pad1.axes[1] = 0; frames(1);
+  check('单人模式手柄①驱动 P1', T.players[0].y > s1y);
+
+  GI.injectPads(null);
+  frames(1);
+  check('清空注入后回到零手柄', vm.runInContext('Game.debug().gamepads.count', sandbox) === 0);
+}
+
 /* ---- HTML / 交付检查 ---- */
 section('交付检查');
 const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
@@ -593,6 +768,19 @@ check('HTML 引用本地 Three.js', html.includes('lib/three.min.js'));
 check('本地 Three.js 文件存在', fs.existsSync(path.join(__dirname, 'lib/three.min.js')));
 check('AGENTS.md 存在', fs.existsSync(path.join(__dirname, 'AGENTS.md')));
 check('README.md 存在', fs.readFileSync(path.join(__dirname, 'README.md'), 'utf8').length > 0);
+{
+  const models = fs.readFileSync(path.join(__dirname, 'js/bombers3d.js'), 'utf8');
+  check('模型含新敌人 kind',
+    ['dahl', 'kondoria', 'pass'].every(k => models.includes(k)));
+  const audio = fs.readFileSync(path.join(__dirname, 'js/audio.js'), 'utf8');
+  check('音效含新增方法',
+    ['brick', 'detonate', 'freeze', 'pause', 'over', 'respawn', 'frenzy', 'bump', 'fuse',
+      'pickupGold', 'pickupStar', 'pickupLife'].every(n => audio.includes(n + '(')));
+  const gpSrc = fs.readFileSync(path.join(__dirname, 'js/gamepad.js'), 'utf8');
+  check('手柄模块含双手柄与注入接口',
+    gpSrc.includes('双手柄') && gpSrc.includes('injectPads') && gpSrc.includes('bombEdge'));
+  check('HTML 含手柄提示节点', html.includes('id="gp-toast"') && html.includes('id="gp-tip"'));
+}
 
 console.log(`\n通过 ${pass} · 失败 ${fail}`);
 process.exit(fail ? 1 : 0);

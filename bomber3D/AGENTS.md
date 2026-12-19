@@ -3,10 +3,10 @@
 ## 项目简介
 
 用 **Three.js** 重绘的立体炸弹人：玩法与 2D 版 `bomber/` 同构并扩展（单人 / 双人
-合作、5 种敌人、13 种道具、遥控炸弹、拳套踢弹、穿刺弹、无敌星星、出口门过关、
+合作、双手柄、8 种敌人、13 种道具、遥控炸弹、拳套踢弹、穿刺弹、无敌星星、出口门过关、
 200 秒限时 + 超时狂暴），俯视斜角 3D
-战场 + **整图精确取景相机**（按视场角/画面宽高比反解相机距离，整张场地恰好铺满画布并留
-震屏余量，窗口缩放自动重取景，不做局部跟随）。**是 2D 版的独立重绘，不修改原游戏**，逻辑层与 2D 版同构、便于对照（坐标单位从
+战场 + **拉近铺满取景相机**（对齐 tank3D：左右与远端墙留在画面内，近端墙贴住下沿，
+按画布宽高比反解距离与注视点，窗口缩放自动重取景，不做局部跟随；画布宽高比约 1.88，见 `style.css`）。**是 2D 版的独立重绘，不修改原游戏**，逻辑层与 2D 版同构、便于对照（坐标单位从
 「像素」改为「格」，1 格 = 1 世界单位）。**地图为 21×13**（长宽约为初版 25×17 的 80%、
 比 2D 版 15×13 宽 6 列，减少跑图距离；石柱走奇偶线、出生点 L 形空地规则不变）。
 
@@ -30,10 +30,11 @@ bomber3D/
 ├── smoke-test.js       # node smoke-test.js（WebGL 无头环境用桩替代）
 ├── AGENTS.md / README.md
 └── js/
-    ├── config.js       # 全局常量（格/秒单位）/ 道具池 / 敌人表
+    ├── config.js       # 全局常量（格/秒单位）/ 道具池 / 敌人表（8 种）
     ├── audio.js        # WebAudio 合成音效 + BGM（与 2D 版同曲）
     ├── level.js        # Level 模块：地图生成 / 砖下道具 / 出口门（与 2D 版同构）
     ├── levelmap.js     # 地图快照（Level → 数组，供渲染层拉取）
+    ├── gamepad.js      # 手柄：纯轮询 / 双手柄槽位 / 菜单导航 / 震动
     ├── game.js         # 主逻辑：状态机 / 双人 / 敌人 AI / 道具 / 固定时间步 → Game
     ├── bombers3d.js    # 程序化模型（Bombers3D）
     ├── effects3d.js    # 3D 粒子 / 震屏 / 浮字（Effects3D）
@@ -59,7 +60,7 @@ bomber3D/
 `Render.buildTerrain(map)`（实例化整层重建）、`Render.updateTile(x,y,t)`（砖被炸局部更新）、
 `Render.beginFrame(off)` / `endFrame(t)`、`Render.drawExit / drawPowerup / drawPlayerEntity /
 drawEnemyEntity / drawBombEntity / drawFlame`、`Render.drawMenuBg(t)`。
-相机取景常量（FOV / 俯角系数 / 铺满比例 / 距离上下限）集中在 `config.js` 的「3D 战斗相机」区。
+相机取景常量（FOV / 俯角系数 / 边距 / 墙顶采样 / 注视点搜索范围 / 距离上下限）集中在 `config.js` 的「3D 战斗相机」区。画布宽高比见 `style.css` 的 `--board-aspect`。
 `FX.*`：粒子（sparks/smoke/ring/debris/explosion）、震屏（shake/shakeOffset）、浮字
 （text/score/getTexts）。
 
@@ -72,6 +73,12 @@ steps < 6)`，超限 `acc = 0` 防堆积）。与 tank3D 一致；2D 版的 dt �
 
 `title → playing ⇄ paused → over / clear → 下一关`。
 
+- **输入链路**：键盘 P1 方向键（单人 WASD 也可）/ 空格·J 放弹 / K 引爆；P2 WASD / F / G。
+  `gamepad.js` 为纯轮询（主循环每帧 `poll()`，不依赖 `gamepadconnected`；按键沿检测 + 菜单长按自动重复）。
+  手柄：十字键 / 左摇杆移动（允许斜向）· A / X / RB 放炸弹 · B / Y / RT 引爆 · A / Start 确认 · Start 暂停 · Back 静音。
+  槽位对齐 tank3D：单人 ①→P1；双人双手柄 ①→P1 / ②→P2；双人仅一只手柄 ①→P2（P1 留给键盘）。
+  `rumble` 震动反馈；`injectPads` 供冒烟测试注入虚拟手柄。触屏虚拟按键仍仅 P1。
+
 - 坐标单位：**格**（`TILE = 1`）。玩家/敌人 `x,y` 为格坐标（左上角），渲染中心
   `(x + 0.5, 0, y + 0.5)`；方向 0 右 1 下 2 左 3 上（DX/DY 同 2D 版），模型面朝 +Z
 - 碰撞盒内缩 `HB_INSET = 0.125` 格（等比 2D 版 40px 格的 5px）
@@ -83,18 +90,22 @@ steps < 6)`，超限 `acc = 0` 防堆积）。与 tank3D 一致；2D 版的 dt �
 - **星星无敌**：`p.starT` 倒计时，免火焰 + 接触敌人反杀；渲染层金色 emissive 脉动
 - 玩家死亡只重生该玩家（局部，不重建地图），特技道具死亡丢失；过关全队 +1 命
 - 消灭全部敌人后踩出口过关；炸出口/道具刷怪（上限 MAX_ENEMIES=12）；超时刷 9 只 Pontan
-- 敌人 5 种（ballom/onil/minvo/ovapi/pontan），`chase` 概率追击、`through` 穿软砖
+- 敌人 8 种（ballom/onil/dahl/minvo/ovapi/kondoria/pass/pontan），`chase` 概率追击、
+  `through` 穿软砖；Dahl 第 3 关、Ovapi/Kondoria 第 6 关、Pass 第 8 关起加入抽取，Pontan 仅超时狂暴
 
 ### 模型（bombers3d.js）
 
-- 玩家：蛋形头身 + 粉肤面部 + 双眼 + 头盔（盔体/帽檐/滚边/金色顶扣）+ 腰带金扣 +
-  手臂白手套 + 圆靴 + 背后炸弹瓶；行走时手脚摆动（`footL/footR/handL/handR`）；
-  遥控形态绿帽 + 天线红灯
-- 敌人：球身 + 天线 + 追踪瞳孔；幽灵（ovapi/pontan）半透明半球 + 锯齿裙边
-- 炸弹：黑球 + 引信火花（脉动 + 濒爆加速）；遥控弹蓝身 + 闪烁红灯
+- 玩家：蛋形头身 + 粉肤面部（眼白高光/笑嘴/腮红）+ 常驻短天线 + 头盔（盔体/帽檐/滚边/
+  金色顶扣）+ 腰带金扣 + 手臂白手套 + 圆靴鞋底 + 背后炸弹瓶；行走时手脚摆动
+  （`footL/footR/handL/handR`）；遥控形态绿帽 + 天线红灯
+- 敌人按种类剪影：Ballom 半睁眼、Onil 冠鳍怒眉、Dahl 扁圆短角、Minvo 翅膀、
+  Ovapi/Kondoria/Pass 半透明幽灵（Kondoria 尖头龙形、Pass 水滴+漩涡）、Pontan 步行刺球；
+  瞳孔按 `pupilRest` 追踪最近玩家
+- 炸弹：黑球 + 金属顶盖 + 缠绕引信火花（脉动 + 濒爆加速）；遥控弹蓝身 + 闪烁红灯
 - 道具：**朝向镜头的 Canvas 徽章**（`badge.quaternion.copy(camera.quaternion)`）+ 地面光环
   （13 种图标全程序化绘制）
-- 出口门：拱门框 + 发光门板（全灭敌人后转金色脉动）
+- 出口门：台阶 + 拱门框 + 门把手 + 发光门板（全灭敌人后转金色脉动）
+- 火焰：火盘 + 外焰/内焰 + 两侧火舌，按剩余寿命升腾闪烁
 
 ## 运行与测试
 
@@ -109,10 +120,10 @@ npm install
 npm run bundle:three
 ```
 
-smoke-test 覆盖：配置/关卡结构校验、完整流程（移动 / 放弹 / 爆炸 / 敌杀 / 过关 / 重生 /
-Game Over）、遥控炸弹、超时狂暴、双人（分键 / 友伤 / 任一踩门 / 双灭）、全部道具效果
-（含拳套踢弹 / 穿刺弹贯穿对照 / 星星免疫+反杀 / 金币加分）、暂停、键盘链路、
-HTML 交付完整性。WebGL 在无头环境用 Render/FX 桩替代。
+smoke-test 覆盖：配置/关卡结构校验（含 8 种敌人与速度/穿砖分层）、完整流程（移动 / 放弹 /
+爆炸 / 敌杀 / 过关 / 重生 / Game Over）、遥控炸弹、超时狂暴、双人（分键 / 友伤 / 任一踩门 / 双灭）、
+全部道具效果（含拳套踢弹 / 穿刺弹贯穿对照 / 星星免疫+反杀 / 金币加分）、暂停、键盘链路、
+手柄链路（双手柄 / 单手柄留给 P2 / 遥控引爆）、HTML 交付完整性。WebGL 在无头环境用 Render/FX 桩替代。
 
 path-regression 覆盖：水平/垂直走廊炸穿后往返畅通（静止时前方必为真实砖块，无隐形墙）、
 遥控炸弹在主人死亡后立即引爆（不遗留永久路障）。
@@ -127,4 +138,5 @@ path-regression 覆盖：水平/垂直走廊炸穿后往返畅通（静止时前
 - 与 `bomber/` 保持玩法同构，改动可对照 2D 版；但**不要**反向修改 `bomber/`
 - 保持 `file://` 直开：Three 用本地 IIFE，不引入 CDN / ES Module / fetch
 - 冒烟测试加载顺序 = index.html 的脚本顺序（跳过 3D 视图层），桩 `Render`/`FX` 必须在
-  `Game.init()` 前注入
+  `Game.init()` 前注入；`gamepad.js` 须在 `game.js` 之前加载
+- 手柄常量（死区 / 菜单重复 / 震动时长）一律进 `config.js`

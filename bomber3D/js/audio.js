@@ -3,22 +3,41 @@
 /* ================= 音效 + BGM（WebAudio 合成，无外部资源，与 2D 版同构） ================= */
 const Sfx = (() => {
   let ctx = null;
+  let master = null;    // 压缩器前的主输出，连爆时防削波
   let muted = false;
   let volume = 0.8; // 总音量 0~1
 
   function ensure() {
     if (!ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
-      if (AC) ctx = new AC();
+      if (AC) {
+        ctx = new AC();
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -18;
+        comp.knee.value = 22;
+        comp.ratio.value = 6;
+        comp.attack.value = 0.003;
+        comp.release.value = 0.18;
+        comp.connect(ctx.destination);
+        master = ctx.createGain();
+        master.gain.value = 1;
+        master.connect(comp);
+      }
     }
     if (ctx && ctx.state === 'suspended') ctx.resume();
     return ctx;
   }
 
+  function dest() {
+    ensure();
+    return master || (ctx && ctx.destination) || null;
+  }
+
   function tone(freq, dur, type, vol, slideTo, delay) {
     if (muted) return;
     const c = ensure();
-    if (!c) return;
+    const out = dest();
+    if (!c || !out) return;
     type = type || 'sine';
     vol = (vol || 0.2) * volume;
     delay = delay || 0;
@@ -30,15 +49,16 @@ const Sfx = (() => {
     if (slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(1, slideTo), t0 + dur);
     g.gain.setValueAtTime(vol, t0);
     g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
-    o.connect(g).connect(c.destination);
+    o.connect(g).connect(out);
     o.start(t0);
     o.stop(t0 + dur + 0.05);
   }
 
-  function noise(dur, vol) {
+  function noise(dur, vol, cutoff) {
     if (muted) return;
     const c = ensure();
-    if (!c) return;
+    const out = dest();
+    if (!c || !out) return;
     vol = (vol || 0.3) * volume;
     const n = Math.floor(c.sampleRate * dur);
     const buf = c.createBuffer(1, n, c.sampleRate);
@@ -48,10 +68,10 @@ const Sfx = (() => {
     s.buffer = buf;
     const f = c.createBiquadFilter();
     f.type = 'lowpass';
-    f.frequency.value = 900;
+    f.frequency.value = cutoff || 900;
     const g = c.createGain();
     g.gain.value = vol;
-    s.connect(f).connect(g).connect(c.destination);
+    s.connect(f).connect(g).connect(out);
     s.start();
   }
 
@@ -64,14 +84,26 @@ const Sfx = (() => {
     bomb()   { tone(120, 0.25, 'triangle', 0.25, 55); },
     boom()   { noise(0.45, 0.5); tone(70, 0.4, 'sine', 0.5, 28); tone(46, 0.5, 'sine', 0.35, 22); },
     pickup() { tone(660, 0.08, 'square', 0.14); tone(880, 0.09, 'square', 0.14, null, 0.08); tone(1320, 0.14, 'square', 0.14, null, 0.16); },
+    pickupGold() { tone(988, 0.07, 'square', 0.13); tone(1318, 0.1, 'triangle', 0.16, null, 0.07); tone(1568, 0.14, 'square', 0.12, null, 0.16); },
+    pickupStar() { tone(784, 0.08, 'square', 0.13); tone(1175, 0.1, 'square', 0.13, null, 0.08); tone(1568, 0.16, 'triangle', 0.14, null, 0.16); },
+    pickupLife() { tone(523, 0.1, 'triangle', 0.14); tone(784, 0.12, 'triangle', 0.14, null, 0.09); tone(1046, 0.18, 'sine', 0.12, null, 0.18); },
     die()    { tone(420, 0.55, 'sawtooth', 0.2, 55); },
     kill()   { tone(280, 0.16, 'square', 0.18, 950); },
     clear()  { [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.18, 'square', 0.14, null, i * 0.12)); },
     start()  { [392, 523, 659].forEach((f, i) => tone(f, 0.12, 'square', 0.12, null, i * 0.08)); },
     alert()  { tone(880, 0.1, 'square', 0.16); tone(440, 0.18, 'square', 0.18, null, 0.1); tone(880, 0.1, 'square', 0.16, null, 0.28); },
+    frenzy() { tone(220, 0.12, 'sawtooth', 0.16, 110); tone(330, 0.14, 'square', 0.16, null, 0.1); tone(165, 0.22, 'sawtooth', 0.18, 80, 0.22); noise(0.18, 0.2, 700); },
     step()   { tone(320, 0.03, 'sine', 0.045); },
     place()  { tone(150, 0.12, 'triangle', 0.14, 90); },
+    detonate() { tone(880, 0.06, 'square', 0.14); tone(220, 0.12, 'triangle', 0.16, 90, 0.05); },
     kick()   { noise(0.09, 0.22); },
+    brick()  { noise(0.12, 0.28, 1400); tone(180, 0.1, 'triangle', 0.1, 70); },
+    bump()   { tone(140, 0.05, 'square', 0.07, 80); },
+    fuse()   { tone(980, 0.05, 'square', 0.07); tone(1240, 0.05, 'square', 0.06, null, 0.06); },
+    freeze() { tone(1200, 0.08, 'sine', 0.12, 600); tone(900, 0.12, 'triangle', 0.1, 400, 0.08); },
+    pause()  { tone(520, 0.07, 'square', 0.1); tone(390, 0.09, 'square', 0.1, null, 0.07); },
+    over()   { tone(392, 0.16, 'sawtooth', 0.14, 196); tone(262, 0.22, 'sawtooth', 0.14, 98, 0.14); tone(131, 0.32, 'triangle', 0.16, 65, 0.3); },
+    respawn() { tone(330, 0.08, 'square', 0.1); tone(494, 0.1, 'square', 0.11, null, 0.08); tone(659, 0.12, 'triangle', 0.1, null, 0.16); },
     reveal() { tone(523, 0.09, 'square', 0.12, 784); tone(784, 0.12, 'square', 0.12, 1046, null, 0.09); },
     menuSelect() { tone(660, 0.06, 'square', 0.12); },
     /* 同类音效去抖动：短时间重复触发时跳过 */
@@ -83,8 +115,9 @@ const Sfx = (() => {
       this._lastAt[name] = now;
       this[name]();
     },
-    /** 供 Bgm 复用同一 AudioContext */
+    /** 供 Bgm 复用同一 AudioContext / 压缩输出 */
     _ctx: ensure,
+    _out: dest,
     _tone: tone,
   };
 })();
@@ -160,7 +193,8 @@ const Bgm = (() => {
     if (!gainNode) {
       gainNode = c.createGain();
       gainNode.gain.value = 0.07 * Sfx.getVolume();
-      gainNode.connect(c.destination);
+      const out = Sfx._out ? Sfx._out() : c.destination;
+      gainNode.connect(out || c.destination);
     }
     return c;
   }

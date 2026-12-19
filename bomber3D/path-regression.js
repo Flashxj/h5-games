@@ -40,6 +40,8 @@ const sandbox = {
   console, Math,
   performance: { now: () => t },
   requestAnimationFrame: cb => { rafCb = cb; return 1; },
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: id => clearTimeout(id),
   addEventListener(type, cb) { (listeners[type] = listeners[type] || []).push(cb); },
   removeEventListener: () => {},
   navigator: {}, matchMedia: () => ({ matches: false }), devicePixelRatio: 1,
@@ -58,7 +60,7 @@ sandbox.FX = new Proxy({}, {
 });
 vm.createContext(sandbox);
 
-for (const f of ['config.js', 'audio.js', 'level.js', 'levelmap.js', 'game.js']) {
+for (const f of ['config.js', 'audio.js', 'level.js', 'levelmap.js', 'gamepad.js', 'game.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'js', f), 'utf8'), sandbox, { filename: f });
 }
 vm.runInContext(`

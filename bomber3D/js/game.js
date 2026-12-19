@@ -43,6 +43,27 @@ let flames = [];
 let droppedPowerups = [];
 let chainQueue = [];
 let keys = {};
+let titleIdx = 0;             // 标题/结算遮罩选中项：0 单人 · 1 双人
+let gpSeen = 0;               // 已见手柄数（连接提示去重）
+let gpToastTimer = 0;
+let gpTextCache = "";
+
+// 手柄槽位映射（对齐 tank3D）：
+// 单人：① → P1
+// 双人且双手柄：① → P1 · ② → P2
+// 双人仅一只手柄：① → P2（P1 留给键盘，避免挤占）
+function padSlotOf(playerIdx) {
+  if (typeof GamepadInput === "undefined") return -1;
+  if (game.mode !== "2p") return 0;
+  const n = GamepadInput.count();
+  if (n >= 2) return playerIdx;
+  return playerIdx === 1 ? 0 : -1;
+}
+function rumblePlayer(p, ms, weak, strong) {
+  if (!p || typeof GamepadInput === "undefined") return;
+  const gp = padSlotOf(p.id);
+  if (gp >= 0 && GamepadInput.connected(gp)) GamepadInput.rumble(gp, ms, weak, strong);
+}
 
 /* 敌人出生点（按关卡顺序使用；按 COLS/ROWS 比例布点，适配地图尺寸） */
 const SPAWNS = [
@@ -144,11 +165,16 @@ function respawnPlayer(p) {
   p.pierce = false;
   p.starT = 0;
   p.bombKeyLatch = false;
+  Sfx.respawn();
 }
 
 function pickEnemyKind(levelNo) {
+  /* 关卡递进：Pass ≥8、Kondoria/Ovapi ≥6、Minvo ≥4、Dahl ≥3、Onil ≥2，其余 Ballom */
+  if (levelNo >= 8 && Math.random() < 0.14) return 'pass';
+  if (levelNo >= 6 && Math.random() < 0.16) return 'kondoria';
   if (levelNo >= 6 && Math.random() < 0.2) return 'ovapi';
   if (levelNo >= 4 && Math.random() < 0.3) return 'minvo';
+  if (levelNo >= 3 && Math.random() < 0.28) return 'dahl';
   if (levelNo >= 2 && Math.random() < 0.4) return 'onil';
   return 'ballom';
 }
@@ -231,7 +257,7 @@ function spawnExtraEnemies(kind, want) {
     const [sx, sy] = floors.shift();
     enemies.push(makeEnemy(sx, sy, kind, game.levelNo));
   }
-  if (need > 0) {
+  if (need > 0 && !game.frenzy) {
     toast('敌袭！', COLS / 2, ROWS / 2, '#ff6b6b');
     Sfx.alert();
     FX.ring && FX.ring(COLS / 2, ROWS / 2, 2);
@@ -365,6 +391,17 @@ function wantMove(p) {
     if (keys['w']) wantY = -1;
     if (keys['s']) wantY = 1;
   }
+  // 键盘优先；无键盘输入时走对应手柄（十字键 / 左摇杆，允许斜向）
+  if (!wantX && !wantY && typeof GamepadInput !== "undefined") {
+    const gp = padSlotOf(p.id);
+    if (gp >= 0) {
+      const mv = GamepadInput.move(gp);
+      wantX = mv.x;
+      wantY = mv.y;
+      if (wantX && !wantY) p.lastAxis = "x";
+      else if (wantY && !wantX) p.lastAxis = "y";
+    }
+  }
   return { wantX, wantY };
 }
 
@@ -394,6 +431,7 @@ function movePlayer(p, dt) {
     }
   }
   p.moving = movedAxis !== null;
+  if (!p.moving && (wantX || wantY)) Sfx.throttled('bump', 0.16);
 
   if (movedAxis === 'x') p.dir = wantX > 0 ? 0 : 2;
   else if (movedAxis === 'y') p.dir = wantY > 0 ? 1 : 3;
@@ -521,7 +559,10 @@ function detonateRemote(p) {
       any = true;
     }
   }
-  if (any) Sfx.place();
+  if (any) {
+    Sfx.detonate();
+    rumblePlayer(p, GP_RUMBLE_DETONATE_MS, GP_RUMBLE_DETONATE_WEAK, GP_RUMBLE_DETONATE_STRONG);
+  }
   return any;
 }
 
@@ -535,7 +576,8 @@ function tryBombAction(p) {
       && Level.cell(tx, ty) === CELL.FLOOR;
     if (!canPlace) { detonateRemote(p); return; }
   }
-  placeBomb(p);
+  const placed = placeBomb(p);
+  if (placed) rumblePlayer(p, GP_RUMBLE_BOMB_MS, GP_RUMBLE_BOMB_WEAK, GP_RUMBLE_BOMB_STRONG);
 }
 
 function killPlayer(p) {
@@ -545,6 +587,7 @@ function killPlayer(p) {
   p.lives--;
   p.moving = false;
   Sfx.die();
+  rumblePlayer(p, GP_RUMBLE_DIE_MS, GP_RUMBLE_DIE_WEAK, GP_RUMBLE_DIE_STRONG);
   FX.shake && FX.shake(3, 20);
   FX.explosion && FX.explosion(p.x + 0.5, p.y + 0.5, true, '#ff8a5a');
   /* 遥控炸弹随身引爆：重生后 remote 已丢，若不引爆将成为永久路障 */
@@ -556,7 +599,7 @@ function killPlayer(p) {
       lost = true;
     }
   }
-  if (lost) Sfx.place();
+  if (lost) Sfx.detonate();
 }
 
 function checkGameOver() {
@@ -564,6 +607,7 @@ function checkGameOver() {
   if (!anyoneLeft) {
     game.state = 'over';
     showOverlay('over');
+    Sfx.over();
     Bgm.stop();
   }
 }
@@ -589,7 +633,7 @@ function breakBrick(tx, ty, byBomb) {
   const wasHiddenExit = Level.isExit(tx, ty) && !Level.exit().revealed;
   Level.removeBrick(tx, ty);
   if (Render.updateTile) Render.updateTile(tx, ty, CELL.FLOOR);
-  Sfx.kick();
+  Sfx.throttled('brick', 0.05);
   if (wasHiddenExit) Sfx.reveal();
   if (byBomb) game.score += 10;
   FX.debris && FX.debris(tx + 0.5, ty + 0.5, 6, '#c4693a');
@@ -773,7 +817,10 @@ function enemyTouchPlayer() {
 
 /* ---------------- 道具 ---------------- */
 function applyPowerup(p, type, tx, ty) {
-  Sfx.pickup();
+  if (type === 'G') Sfx.pickupGold();
+  else if (type === 'I') Sfx.pickupStar();
+  else if (type === 'L') Sfx.pickupLife();
+  else Sfx.pickup();
   game.score += type === 'G' ? GOLD_SCORE : 50;   // 金币本身就是奖励，不叠基础分
   let text;
   if (type === 'B') {
@@ -802,6 +849,7 @@ function applyPowerup(p, type, tx, ty) {
     text = '防火衣！';
   } else if (type === 'C') {
     game.freezeT = Math.max(game.freezeT, CLOCK_TIME);
+    Sfx.freeze();
     text = '时间冻结！';
   } else if (type === 'L') {
     if (p.lives < MAX_LIVES) p.lives++;
@@ -815,7 +863,6 @@ function applyPowerup(p, type, tx, ty) {
   } else if (type === 'I') {
     p.starT = Math.max(p.starT || 0, STAR_TIME);
     text = '无敌星星！撞敌即灭';
-    Sfx.reveal();
   } else if (type === 'G') {
     text = '金币 +' + GOLD_SCORE;
   } else {
@@ -874,7 +921,7 @@ function triggerFrenzy() {
   }
   spawnExtraEnemies('pontan', PONTAN_COUNT);
   toast('时间到！', COLS / 2, ROWS / 2 - 1, '#ff6b6b');
-  Sfx.alert();
+  Sfx.frenzy();
 }
 
 /* ---------------- 主更新 ---------------- */
@@ -921,6 +968,10 @@ function update(dt) {
   for (const b of bombs.slice()) {
     if (b.remote) continue;
     b.fuse -= dt;
+    if (b.fuse <= 0.7 && !b._fuseWarned) {
+      b._fuseWarned = true;
+      Sfx.throttled('fuse', 0.06);
+    }
     if (b.fuse <= 0) chainQueue.push(b);
   }
   while (chainQueue.length) {
@@ -1091,10 +1142,22 @@ function updateHud() {
   fillPlayerHud('p2', p2);
 
   const p2block = $('hud-p2');
-  if (p2block) p2block.style.display = game.mode === '2p' ? '' : 'none';
+  if (p2block) p2block.style.display = game.mode === '2p' ? 'flex' : 'none';
 }
 
 /* ---------------- 遮罩 ---------------- */
+function highlightTitle() {
+  if (ovBtn) ovBtn.classList.toggle('selected', titleIdx === 0);
+  if (ovBtn2) ovBtn2.classList.toggle('selected', titleIdx === 1 && ovBtn2.style.display !== 'none');
+}
+function titleSelect(i) {
+  titleIdx = i ? 1 : 0;
+  highlightTitle();
+}
+function activateTitle() {
+  startGame(titleIdx === 1 ? '2p' : '1p');
+}
+
 function showOverlay(kind) {
   overlay.classList.remove('hidden');
   const dual = ovBtn2;
@@ -1103,6 +1166,7 @@ function showOverlay(kind) {
     ovText.innerHTML =
       'P1：方向键移动 · 空格/J 放炸弹 · K 引爆<br>' +
       'P2：WASD 移动 · F 放炸弹 · G 引爆<br>' +
+      '手柄：十字键/摇杆移动 · A 放炸弹 · B 引爆 · Start 暂停<br>' +
       '道具：B炸弹 F火力 S移速 R遥控 W穿墙 P穿弹 V防火 C时钟 L生命<br>' +
       '奖励：K拳套(踢弹) X穿刺弹 ★无敌星 G金币<br>' +
       '消灭全部敌人后踩<strong>出口门</strong>过关 · <strong>M</strong> 静音';
@@ -1111,6 +1175,8 @@ function showOverlay(kind) {
       dual.style.display = '';
       dual.textContent = '双人合作';
     }
+    titleIdx = 0;
+    highlightTitle();
     Bgm.play('title');
   } else if (kind === 'over') {
     ovTitle.textContent = '游戏结束';
@@ -1120,12 +1186,15 @@ function showOverlay(kind) {
       dual.style.display = '';
       dual.textContent = '双人再来';
     }
+    titleIdx = game.mode === '2p' ? 1 : 0;
+    highlightTitle();
     Bgm.play('title');
   } else if (kind === 'paused') {
     ovTitle.textContent = '已暂停';
-    ovText.innerHTML = '按 P 或点击按钮继续 · M 静音';
+    ovText.innerHTML = '按 P / Start 或点击按钮继续 · M 静音';
     ovBtn.textContent = '继续';
     if (dual) dual.style.display = 'none';
+    if (ovBtn) ovBtn.classList.add('selected');
   }
 }
 function hideOverlay() { overlay.classList.add('hidden'); }
@@ -1141,15 +1210,18 @@ function startGame(mode) {
   Bgm.play('play');
   hudCache = '';
   updateHud();
+  if (typeof GamepadInput !== "undefined") refreshGamepadUi(GamepadInput.count());
 }
 
 function togglePause() {
   if (game.state === 'playing') {
     game.state = 'paused';
     showOverlay('paused');
+    Sfx.pause();
   } else if (game.state === 'paused') {
     game.state = 'playing';
     hideOverlay();
+    Sfx.pause();
     Bgm.play(game.timeLeft <= 30 && !game.frenzy ? 'urgent' : 'play');
   }
 }
@@ -1204,7 +1276,19 @@ function onKeyDown(e) {
     if (deton) detonateRemote(deton);
   }
 
-  if (k === 'enter' && (game.state === 'title' || game.state === 'over')) startGame(game.mode || '1p');
+  if (game.state === 'title' || game.state === 'over') {
+    if (k === 'arrowleft' || k === 'arrowup' || k === 'a' || k === 'w') {
+      titleSelect(0);
+      Sfx.menuSelect();
+    }
+    if (k === 'arrowright' || k === 'arrowdown' || k === 'd' || k === 's') {
+      titleSelect(1);
+      Sfx.menuSelect();
+    }
+    if (k === 'enter') activateTitle();
+  } else if (k === 'enter' && game.state === 'paused') {
+    togglePause();
+  }
   if (k === ' ' && game.state === 'title') startGame('1p');
   if (k === '2' && (game.state === 'title' || game.state === 'over')) startGame('2p');
   if (k === '1' && (game.state === 'title' || game.state === 'over')) startGame('1p');
@@ -1223,6 +1307,75 @@ function onBlur() {
   if (game.state === 'playing') togglePause();
 }
 
+/* ---------------- 手柄 ---------------- */
+function samplePadActions() {
+  if (game.state !== "playing" || typeof GamepadInput === "undefined") return;
+  const n = playerCount();
+  for (let i = 0; i < n; i++) {
+    const gp = padSlotOf(i);
+    if (gp < 0) continue;
+    const p = players[i];
+    if (!p || !p.alive) continue;
+    if (GamepadInput.bombEdge(gp)) tryBombAction(p);
+    else if (GamepadInput.detonateEdge(gp)) detonateRemote(p);
+  }
+}
+
+// 离散操作（菜单导航 / 确认 / 暂停）；移动与放弹在循环里持续轮询
+function handleGamepad(ev) {
+  if (!ev) return;
+  if (ev.mute) {
+    Bgm.toggleMute();
+    hudCache = "";
+    updateHud();
+  }
+  if (ev.start && (game.state === "playing" || game.state === "paused")) {
+    togglePause();
+    return;
+  }
+  if (game.state === "title" || game.state === "over") {
+    if (ev.left || ev.up) { titleSelect(0); Sfx.menuSelect(); }
+    if (ev.right || ev.down) { titleSelect(1); Sfx.menuSelect(); }
+    if (ev.confirm) activateTitle();
+    return;
+  }
+  if (game.state === "paused") {
+    if (ev.confirm || ev.back) togglePause();
+  }
+}
+
+function onGamepadChange(info) {
+  const n = info.count;
+  if (n > gpSeen) {
+    gamepadToast(n >= 2 ? "🎮 双手柄就绪 · ①→P1 / ②→P2"
+      : game.mode === "2p" ? "🎮 手柄已连接 · ①→P2（键盘 P1）" : "🎮 手柄已连接 · ①→P1");
+  } else if (n < gpSeen) gamepadToast("🎮 手柄已断开");
+  gpSeen = n;
+  refreshGamepadUi(n);
+}
+
+function refreshGamepadUi(n) {
+  const tip = $("gp-tip");
+  if (!tip) return;
+  tip.style.display = n ? "" : "none";
+  const t = n >= 2 ? "A 放弹 · B 引爆 · Start 暂停 · ①→P1 / ②→P2"
+    : game.mode === "2p" ? "A 放弹 · B 引爆 · Start 暂停 · ①→P2（键盘打 P1）"
+    : "A 放弹 · B 引爆 · Start 暂停 · ①→P1";
+  if (t !== gpTextCache) {
+    gpTextCache = t;
+    tip.textContent = "🎮 " + t;
+  }
+}
+
+function gamepadToast(msg) {
+  const t = $("gp-toast");
+  if (!t) return;
+  t.textContent = msg;
+  t.classList.add("show");
+  if (gpToastTimer) clearTimeout(gpToastTimer);
+  gpToastTimer = setTimeout(() => { t.classList.remove("show"); gpToastTimer = 0; }, GP_TOAST_MS);
+}
+
 function bindEvents() {
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
@@ -1230,16 +1383,25 @@ function bindEvents() {
 
   ovBtn.addEventListener('click', () => {
     Sfx.unlock();
+    Sfx.menuSelect();
     if (game.state === 'paused') togglePause();
-    else startGame('1p');
+    else { titleSelect(0); startGame('1p'); }
   });
   if (ovBtn2) {
     ovBtn2.addEventListener('click', () => {
       Sfx.unlock();
+      Sfx.menuSelect();
       if (game.state === 'paused') return;
+      titleSelect(1);
       startGame('2p');
     });
   }
+  if (ovBtn) ovBtn.addEventListener('mouseenter', () => {
+    if (game.state === 'title' || game.state === 'over') titleSelect(0);
+  });
+  if (ovBtn2) ovBtn2.addEventListener('mouseenter', () => {
+    if (game.state === 'title' || game.state === 'over') titleSelect(1);
+  });
 
   /* 触屏按钮（仅 P1） */
   document.querySelectorAll('#touch [data-k]').forEach(btn => {
@@ -1282,6 +1444,11 @@ let last = 0;
 let acc = 0;
 function loop(now) {
   requestAnimationFrame(loop);
+  if (typeof GamepadInput !== "undefined") {
+    const wasPlaying = game.state === "playing";
+    handleGamepad(GamepadInput.poll()); // 手柄轮询：菜单事件 + 连接检测
+    if (wasPlaying) samplePadActions(); // 本帧才刚从菜单确认进战斗时，不把确认键当成放弹
+  }
   let dt = now - last;
   if (dt > 100) dt = 100;
   if (dt < 0) dt = 0;
@@ -1309,6 +1476,10 @@ function loop(now) {
 function init() {
   if (window.Render && Render.init) Render.init();
   bindEvents();
+  if (typeof GamepadInput !== "undefined") {
+    GamepadInput.init({ onChange: onGamepadChange });
+    refreshGamepadUi(0);
+  }
   loadLevel(true);
   game.state = 'title';
   showOverlay('title');
@@ -1334,11 +1505,14 @@ const Game = {
     get flames() { return flames; },
     get powerups() { return droppedPowerups; },
     get keys() { return keys; },
+    get titleIdx() { return titleIdx; },
+    get gamepads() { return typeof GamepadInput !== "undefined" ? GamepadInput.status() : { count: 0 }; },
     placeBomb,
     detonateRemote,
     tryBombAction,
     killPlayer,
     applyPowerup,
+    pickEnemyKind,
     update,
     updateClear,
     loadLevel,

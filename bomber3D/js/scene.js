@@ -47,34 +47,17 @@ const Scene3D = (() => {
     const scene = new THREE.Scene();
     scene.fog = new THREE.FogExp2(0x8aa070, 0.010);
 
-    // ---- 相机（俯视斜角 + 整图精确取景：场地恰好铺满画布，窗口缩放自动重取景） ----
+    // ---- 相机（俯视斜角 + 按画布取景：墙体贴边、战场拉近铺满，窗口缩放自动重取景） ----
     const camera = new THREE.PerspectiveCamera(CAM_FOV, 1, 0.1, 160);
     const camSpan = Math.max(W, H);   // 整图跨度：仅供菜单巡航与阴影范围
     camera.up.set(0, 1, 0);
 
-    // 相机方向（从注视点指向相机）：沿用原俯角；距离 camDist 按画面精确反解
-    const camDir = new THREE.Vector3(0, CAM_PITCH_H_K, CAM_PITCH_BK_K).normalize();
-    let camDist = camSpan * 1.3;            // 初始猜测，fitCamera() 校正
-    const _projV = new THREE.Vector3();
-
-    /** 反解取景距离：投影地图四角到 NDC，等比缩放距离使外接矩形 ≤ CAM_FILL，迭代收敛 */
-    function fitCamera() {
-      const corners = [[0, 0], [W, 0], [0, H], [W, H]];
-      for (let i = 0; i < 3; i++) {
-        camera.position.copy(CENTER).addScaledVector(camDir, camDist);
-        camera.lookAt(CENTER);
-        camera.updateMatrixWorld();
-        let ext = 0;
-        for (const [x, z] of corners) {
-          _projV.set(x, 0, z).project(camera);
-          ext = Math.max(ext, Math.abs(_projV.x), Math.abs(_projV.y));
-        }
-        if (ext < 1e-4) break;
-        camDist = Math.max(CAM_DIST_MIN, Math.min(CAM_DIST_MAX, camDist * ext / CAM_FILL));
-      }
-      camera.position.copy(CENTER).addScaledVector(camDir, camDist);
-      camera.lookAt(CENTER);
-    }
+    // 俯角沿用原机位；具体距离与注视点由 frameBattlefield 按画布宽高比装下整张地图
+    const CAM_PITCH = Math.atan2(CAM_PITCH_H_K, CAM_PITCH_BK_K);
+    const camHome = new THREE.Vector3(W / 2, Math.sin(CAM_PITCH) * camSpan, H / 2 + Math.cos(CAM_PITCH) * camSpan);
+    const lookHome = new THREE.Vector3(W / 2, 0, H / 2);
+    camera.position.copy(camHome);
+    camera.lookAt(lookHome);
 
     // ---- 天空穹顶 ----
     const skyGeo = new THREE.SphereGeometry(90, 24, 12);
@@ -423,14 +406,28 @@ const Scene3D = (() => {
       setTile(x, y, t);
     }
 
-    // ---- 火焰（十字火焰的 3D 呈现：贴地火盘 + 中心火柱，视觉覆盖整格） ----
+    // ---- 火焰（十字火焰的 3D 呈现：贴地火盘 + 外焰/内焰 + 两侧火舌） ----
     const flamePool = new Map();   // key → mesh
     const flameDiskGeo = new THREE.CylinderGeometry(0.5, 0.5, 0.04, 20);
     const flamePillarGeo = new THREE.CylinderGeometry(0.2, 0.34, 1.0, 12);
+    const flameInnerGeo = new THREE.CylinderGeometry(0.09, 0.16, 1.0, 10);
     const flameBallGeo = new THREE.SphereGeometry(0.26, 12, 8);
+    const flameTongueGeo = new THREE.ConeGeometry(0.09, 0.38, 7);
     const flameDiskMat = new THREE.MeshBasicMaterial({ color: 0xff6a10, transparent: true, opacity: 0.65 });
     const flamePillarMat = new THREE.MeshBasicMaterial({ color: 0xffb02e, transparent: true, opacity: 0.8 });
+    const flameInnerMat = new THREE.MeshBasicMaterial({ color: 0xfff3c4, transparent: true, opacity: 0.9 });
     const flameBallMat = new THREE.MeshBasicMaterial({ color: 0xffe873, transparent: true, opacity: 0.95 });
+    const flameTongueMat = new THREE.MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.75 });
+
+    function disposeFlameMesh(mesh) {
+      entityRoot.remove(mesh);
+      mesh.userData.disk.material.dispose();
+      mesh.userData.pillar.material.dispose();
+      mesh.userData.inner.material.dispose();
+      mesh.userData.ball.material.dispose();
+      mesh.userData.tongueL.material.dispose();
+      mesh.userData.tongueR.material.dispose();
+    }
 
     function flushFlames() {
       for (const [, mesh] of flamePool) mesh.userData._active = false;
@@ -443,12 +440,24 @@ const Scene3D = (() => {
           disk.position.y = 0.03;
           const pillar = new THREE.Mesh(flamePillarGeo, flamePillarMat.clone());
           pillar.position.y = 0.5;
+          const inner = new THREE.Mesh(flameInnerGeo, flameInnerMat.clone());
+          inner.position.y = 0.48;
           const ball = new THREE.Mesh(flameBallGeo, flameBallMat.clone());
           ball.position.y = 0.9;
-          mesh.add(disk); mesh.add(pillar); mesh.add(ball);
+          const tongueL = new THREE.Mesh(flameTongueGeo, flameTongueMat.clone());
+          tongueL.position.set(-0.16, 0.42, 0.04);
+          tongueL.rotation.z = 0.45;
+          const tongueR = new THREE.Mesh(flameTongueGeo, flameTongueMat.clone());
+          tongueR.position.set(0.16, 0.42, -0.04);
+          tongueR.rotation.z = -0.45;
+          mesh.add(disk); mesh.add(pillar); mesh.add(inner); mesh.add(ball);
+          mesh.add(tongueL); mesh.add(tongueR);
           mesh.userData.disk = disk;
           mesh.userData.pillar = pillar;
+          mesh.userData.inner = inner;
           mesh.userData.ball = ball;
+          mesh.userData.tongueL = tongueL;
+          mesh.userData.tongueR = tongueR;
           entityRoot.add(mesh);
           flamePool.set(key, mesh);
         }
@@ -464,28 +473,30 @@ const Scene3D = (() => {
         mesh.userData.pillar.scale.set(flick, ph, flick);
         mesh.userData.pillar.position.y = ph / 2 + 0.03;
         mesh.userData.pillar.material.opacity = (0.45 + a * 0.4) * rise;
+        mesh.userData.inner.scale.set(flick * 0.9, ph * 0.82, flick * 0.9);
+        mesh.userData.inner.position.y = ph * 0.42 + 0.04;
+        mesh.userData.inner.material.opacity = (0.55 + a * 0.35) * rise;
         mesh.userData.ball.scale.setScalar(rise * (0.5 + a * 0.6) * flick);
         mesh.userData.ball.position.y = ph + 0.12;
         mesh.userData.ball.material.opacity = (0.6 + a * 0.35) * rise;
+        const th = rise * (0.55 + a * 0.55) * flick;
+        mesh.userData.tongueL.scale.set(flick, th, flick);
+        mesh.userData.tongueR.scale.set(flick, th, flick);
+        mesh.userData.tongueL.position.y = 0.22 + ph * 0.28;
+        mesh.userData.tongueR.position.y = 0.22 + ph * 0.28;
+        mesh.userData.tongueL.material.opacity = (0.4 + a * 0.35) * rise;
+        mesh.userData.tongueR.material.opacity = (0.4 + a * 0.35) * rise;
       }
       for (const [key, mesh] of flamePool) {
         if (!mesh.userData._active) {
-          entityRoot.remove(mesh);
-          mesh.userData.disk.material.dispose();
-          mesh.userData.pillar.material.dispose();
-          mesh.userData.ball.material.dispose();
+          disposeFlameMesh(mesh);
           flamePool.delete(key);
         }
       }
     }
 
     function clearFlames() {
-      for (const [, mesh] of flamePool) {
-        entityRoot.remove(mesh);
-        mesh.userData.disk.material.dispose();
-        mesh.userData.pillar.material.dispose();
-        mesh.userData.ball.material.dispose();
-      }
+      for (const [, mesh] of flamePool) disposeFlameMesh(mesh);
       flamePool.clear();
     }
 
@@ -555,6 +566,34 @@ const Scene3D = (() => {
       if (mesh.material) mesh.material.opacity = 1;
       // 无敌闪烁：直接开关可见
       mesh.visible = mesh.visible && (alpha >= 0.35);
+    }
+
+    /** 敌人瞳孔朝最近存活玩家偏移（局部 XZ，幅度钳制） */
+    function aimEnemyPupils(mesh, ent) {
+      const pupils = mesh.userData.pupils;
+      const rest = mesh.userData.pupilRest;
+      if (!pupils || !rest) return;
+      let best = null, bestD = Infinity;
+      for (const p of pendingPlayers) {
+        if (!p.alive) continue;
+        const d = (p.x - ent.x) * (p.x - ent.x) + (p.y - ent.y) * (p.y - ent.y);
+        if (d < bestD) { bestD = d; best = p; }
+      }
+      let lx = 0, lz = 0;
+      if (best) {
+        const wx = best.x - ent.x;
+        const wz = best.y - ent.y;
+        const yaw = mesh.rotation.y;
+        const c = Math.cos(yaw), s = Math.sin(yaw);
+        // Three.js rotation.y：世界 → 局部
+        lx = wx * c - wz * s;
+        lz = wx * s + wz * c;
+        const len = Math.hypot(lx, lz) || 1;
+        lx = (lx / len) * 0.035;
+        lz = (lz / len) * 0.035;
+      }
+      pupils[0].position.set(rest[0][0] + lx, rest[0][1], rest[0][2] + lz);
+      pupils[1].position.set(rest[1][0] + lx, rest[1][1], rest[1][2] + lz);
     }
 
     function setMeshOpacity(mesh, v) {
@@ -634,21 +673,19 @@ const Scene3D = (() => {
         }
         mesh.scale.set(1, 1, 1);
         const frozen = !!(ent._frozen);
-        // 瞳孔追踪最近玩家（由 game 层算好偏移量 _eyeDx/_eyeDy）
-        const pupils = mesh.userData.pupils;
-        if (pupils) {
-          const dx = Math.max(-0.05, Math.min(0.05, ent._eyeDx || 0));
-          const dy = Math.max(-0.05, Math.min(0.05, ent._eyeDy || 0));
-          pupils[0].position.set(-0.11 + dx, 0.36 + dy, 0.29);
-          pupils[1].position.set(0.11 + dx, 0.36 + dy, 0.29);
-        }
-        // 幽灵漂浮
+        // 幽灵漂浮 / 步行姿态（朝向先定，瞳孔再按局部坐标追踪）
         if (mesh.userData.transparent) {
           mesh.position.set(ent.x + 0.5, 0.1 + Math.sin(animT * 3 + ent.t) * 0.05, ent.y + 0.5);
           mesh.rotation.y = Bombers3D.yawFromDir(ent.dir);
         } else {
           syncBiped(mesh, ent.x, ent.y, ent.dir, true, 1, animT + ent.t);
         }
+        if (mesh.userData.wingL) {
+          const flap = Math.sin((animT + ent.t) * 11) * 0.38;
+          mesh.userData.wingL.rotation.z = 0.45 + flap;
+          mesh.userData.wingR.rotation.z = -0.45 - flap;
+        }
+        aimEnemyPupils(mesh, ent);
         // 冻结：偏蓝色调（克隆材质标色）
         if (mesh.userData._frozen !== frozen) {
           mesh.userData._frozen = frozen;
@@ -740,13 +777,87 @@ const Scene3D = (() => {
 
     let shakeOff = { x: 0, y: 0 };
 
+    /**
+     * 透视俯视下近端更宽。左右和远端墙留在画面内；
+     * 下沿只保留近端边界墙，省出的高度用来把战场拉近铺满。
+     */
+    function frameBattlefield(aspect) {
+      const safeAspect = aspect > 0.2 && aspect < 5 ? aspect : 1;
+      const cssH = wrap.clientHeight || 520;
+      const edgeInset = CAM_EDGE_PX / (cssH * 0.5);
+      const margin = Math.min(0.96, Math.max(0.82, 1 - edgeInset));
+      const bottomLimit = Math.min(0.99, Math.max(margin, 1 - CAM_BOTTOM_PX / (cssH * 0.5)));
+      const pad = CAM_PAD;
+      const farZ = -pad;
+      const wallZ = H + pad;
+      const wallTop = CAM_WALL_TOP;
+      const sinP = Math.sin(CAM_PITCH);
+      const cosP = Math.cos(CAM_PITCH);
+      const tmp = new THREE.Vector3();
+      const xs = [-pad, W + pad];
+      const ys = [0, wallTop];
+
+      function measure(dist, lookZ) {
+        camera.up.set(0, 1, 0);
+        camera.position.set(W / 2, sinP * dist, lookZ + cosP * dist);
+        camera.lookAt(W / 2, 0, lookZ);
+        camera.aspect = safeAspect;
+        camera.updateProjectionMatrix();
+        camera.updateMatrixWorld(true);
+        let maxAx = 0, maxY = -2, nearMin = 2;
+        for (let yi = 0; yi < ys.length; yi++) {
+          for (let xi = 0; xi < xs.length; xi++) {
+            tmp.set(xs[xi], ys[yi], farZ).project(camera);
+            maxAx = Math.max(maxAx, Math.abs(tmp.x));
+            if (tmp.y > maxY) maxY = tmp.y;
+            tmp.set(xs[xi], ys[yi], wallZ).project(camera);
+            maxAx = Math.max(maxAx, Math.abs(tmp.x));
+            if (tmp.y < nearMin) nearMin = tmp.y;
+          }
+        }
+        return { maxAx, maxY, nearMin };
+      }
+
+      let best = null;
+      const lookLo = H * CAM_LOOK_LO;
+      const lookHi = H * CAM_LOOK_HI;
+      const steps = 32;
+      for (let i = 0; i <= steps; i++) {
+        const lookZ = lookLo + (lookHi - lookLo) * (i / steps);
+        let lo = CAM_DIST_MIN;
+        let hi = CAM_DIST_MAX;
+        let fit = null;
+        for (let n = 0; n < 18; n++) {
+          const dist = (lo + hi) * 0.5;
+          const m = measure(dist, lookZ);
+          const inside = m.maxAx <= margin && m.maxY <= margin && m.nearMin >= -bottomLimit;
+          if (inside) { fit = dist; hi = dist; }
+          else lo = dist;
+        }
+        if (fit == null) continue;
+        const m = measure(fit, lookZ);
+        // 近端墙尽量贴住下沿，贴住之后再选更近的机位
+        const lower = !best || m.nearMin < best.nearMin - 0.012;
+        const closer = best && Math.abs(m.nearMin - best.nearMin) <= 0.012 && fit < best.dist;
+        if (lower || closer) {
+          best = { dist: fit, lookZ, nearMin: m.nearMin };
+        }
+      }
+      if (!best) return;
+      camHome.set(W / 2, sinP * best.dist, best.lookZ + cosP * best.dist);
+      lookHome.set(W / 2, 0, best.lookZ);
+      camera.up.set(0, 1, 0);
+      camera.position.copy(camHome);
+      camera.lookAt(lookHome);
+      camera.aspect = safeAspect;
+      camera.updateProjectionMatrix();
+    }
+
     function resize() {
       const w = wrap.clientWidth || 600;
       const h = wrap.clientHeight || 520;
       renderer.setSize(w, h, false);
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      fitCamera();   // 宽高比变化时重新取景，整图始终铺满画布
+      frameBattlefield(w / h);   // 宽高比变化时重新取景，战场始终拉近铺满
       hud.setSize(w, h);
     }
 
@@ -765,10 +876,12 @@ const Scene3D = (() => {
         flushEntities();
         flushFlames();
         animT += 0.0167;
-        camera.position.copy(CENTER).addScaledVector(camDir, camDist);
-        camera.position.x += shakeOff.x * 8;
-        camera.position.z += shakeOff.y * 8;
-        camera.lookAt(CENTER.x + shakeOff.x * 2, 0.2, CENTER.z + shakeOff.y * 2);
+        camera.position.set(
+          camHome.x + shakeOff.x * 8,
+          camHome.y,
+          camHome.z + shakeOff.y * 8
+        );
+        camera.lookAt(lookHome.x + shakeOff.x * 2, lookHome.y, lookHome.z + shakeOff.y * 2);
         renderer.render(scene, camera);
         hud.render(camera, FX.getTexts());
       },
