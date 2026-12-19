@@ -93,7 +93,7 @@ const GamepadInput = (() => {
     return -1;
   }
 
-  // 战斗移动：十字键可斜向；帽开关保留斜向；左摇杆双轴各自过死区即可斜走（对齐键盘）
+  // 战斗移动：十字键可斜向；帽开关保留斜向；左摇杆默认走主轴，两轴都明显推出才斜走
   function padMove(pad) {
     if (!pad) return { x: 0, y: 0 };
     const b = pad.buttons || [];
@@ -110,11 +110,15 @@ const GamepadInput = (() => {
     }
     if (ax.length >= 2) {
       const sx = ax[0] || 0, sy = ax[1] || 0;
-      if (Math.abs(sx) > DEADZONE || Math.abs(sy) > DEADZONE) {
-        return {
-          x: Math.abs(sx) > DEADZONE ? (sx > 0 ? 1 : -1) : 0,
-          y: Math.abs(sy) > DEADZONE ? (sy > 0 ? 1 : -1) : 0,
-        };
+      const axOn = Math.abs(sx) > DEADZONE, ayOn = Math.abs(sy) > DEADZONE;
+      if (axOn || ayOn) {
+        const diagMin = typeof GP_DIAG_MIN === "number" ? GP_DIAG_MIN : 0.62;
+        // 两轴都明显推出才斜走；否则取主轴，避免走廊里轻微漂移蹭墙
+        if (axOn && ayOn && Math.abs(sx) >= diagMin && Math.abs(sy) >= diagMin) {
+          return { x: sx > 0 ? 1 : -1, y: sy > 0 ? 1 : -1 };
+        }
+        if (!ayOn || Math.abs(sx) >= Math.abs(sy)) return { x: sx > 0 ? 1 : -1, y: 0 };
+        return { x: 0, y: sy > 0 ? 1 : -1 };
       }
     }
     return { x: 0, y: 0 };

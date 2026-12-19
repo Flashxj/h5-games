@@ -248,5 +248,25 @@ T.keys['arrowup'] = false;
 check(stuckUp === null ? `垂直返程畅通无隐形墙（回到 y=${minY.toFixed(2)}）` : `垂直返程在 y=${stuckUp.toFixed(2)} 被隐形挡住`, stuckUp === null);
 console.log('  垂直返程回到 y =', minY.toFixed(2));
 
+/* ============ 场景四：半格偏离仍能滑入空通道 ============ */
+T.startGame('1p');
+frames(5);
+run(`
+  for (let y = 1; y < ROWS - 1; y++)
+    for (let x = 1; x < COLS - 1; x++)
+      if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
+  for (let x = 1; x <= 10; x++) {
+    if (Level.cell(x, 2) !== 1) Level.setBrick(x, 2);
+    if (Level.cell(x, 4) !== 1) Level.setBrick(x, 4);
+  }
+  players[0].x = 1; players[0].y = 3.5;
+  players[0].invuln = 999;
+`);
+check('半格偏离时前方通道为空', run('Level.cell(2, 3) === 0'));
+T.keys['arrowright'] = true;
+frames(30);
+T.keys['arrowright'] = false;
+check('半格偏离仍能滑入空通道', run('players[0].x > 1.4 && Math.abs(players[0].y - 3) < 0.2'));
+
 console.log(`\n通过 ${pass} · 失败 ${fail}`);
 process.exit(fail ? 1 : 0);

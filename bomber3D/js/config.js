@@ -26,9 +26,11 @@ const PONTAN_COUNT   = 9;     // 时间耗尽后的狂暴怪数量
 const CLOCK_TIME     = 8;     // 时钟冻结敌人秒数
 const HITBOX_INSET   = 0.125; // 实体碰撞盒内缩（格）：2D 版 40px 格内缩 5px 的等比换算
 const MAX_TICK_STEPS = 6;     // 单帧逻辑步上限（防堆积）
+const SLIDE_MAX      = 0.5;   // 转角滑入最大偏移（格）：含半格，避免卡在两格正中进不了通道
 
 /* 手柄（对齐 tank3D：纯轮询、双手柄槽位、菜单长按重复） */
 const GP_DEADZONE   = 0.35;  // 摇杆死区
+const GP_DIAG_MIN   = 0.62;  // 摇杆斜向：两轴都要明显推出，避免轻微漂移变成斜走卡通道
 const GP_NAV_DELAY  = 22;    // 菜单长按首次自动重复（帧 ≈ 0.37s）
 const GP_NAV_RATE   = 7;     // 菜单长按重复间隔（帧 ≈ 0.12s）
 const GP_RUMBLE_BOMB_MS = 50;

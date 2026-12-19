@@ -332,7 +332,6 @@ function blocked(x, y, ignoreCur, p) {
 
 /** 主轴被挡时，沿副轴滑向最近可通行对齐格 */
 function slideInto(p, axis, dir, sp, cur) {
-  const SLIDE_MAX = TILE * 0.5 - 0.02;
   if (axis === 'x') {
     const targets = new Set([
       Math.floor(p.y / TILE) * TILE,
