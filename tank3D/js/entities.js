@@ -36,6 +36,7 @@ class Tank {
     this.shield = kind === "p1" || kind === "p2" ? CFG.SHIELD_TIME : 0;
     this.hitFlash = 0;        // 受击白闪
     this.slideDir = -1;       // 冰面惯性方向（-1 = 未滑行）
+    this.onWater = false;     // 中心格是否在水上（轮船入水音只在刚踏入时播）
 
     // 玩家属性
     this.level = 0;           // 火力等级 0-3
@@ -100,12 +101,13 @@ class Tank {
       this.isEnemy() ? "enemy" : "player",
       lv >= 3 || opts.power === 2 ? 2 : 1
     );
-    if (heli) bullet.heli = true; // 渲染层据此做悬停高度 → 地面弹道的俯冲插值（命中判定仍按 2D 地面坐标）
+    if (heli) bullet.heli = true; // 标记直升机弹；命中与对撞仍按 2D 地面坐标，渲染也贴地以免视差
     this.bullets.push(bullet);
     // 玩家冷却：火力等级 ≥1（速射）缩短；连射匣更短；Boss 弹容更大
     this.cooldown = this.isEnemy() ? (this.kind === "boss" ? 30 : 40 + Math.random() * 40)
       : (rapid ? 4 : (lv >= 1 ? 8 : 12));
     if (this.isPlayer()) AudioSys.fire();
+    else AudioSys.enemyFire();
     FX.muzzle(ox, oy, this.dir);
     return true;
   }
@@ -160,7 +162,7 @@ class Bullet {
     this.owner = owner;   // "player" | "enemy"
     this.power = power;   // 1 普通 / 2 穿甲（破钢、双倍伤害）
     this.dead = false;
-    this.dist = 0;        // 已飞行距离（格）：直升机弹道俯冲插值用（渲染层读取，不影响命中判定）
+    this.dist = 0;        // 已飞行距离（格）；命中判定不读此字段
   }
 
   update() {
@@ -173,7 +175,7 @@ class Bullet {
     for (let i = 0; i < steps && !this.dead; i++) {
       this.x += (d.x * v) / steps;
       this.y += (d.y * v) / steps;
-      this.dist += v / steps; // 供渲染层做直升机俯冲弹道插值
+      this.dist += v / steps;
       Game.bulletHit(this);
     }
   }

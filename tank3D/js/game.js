@@ -350,7 +350,7 @@ const Game = (() => {
     if (p.score < price) return false;
     p.score -= price;
     p.bag.push(kind);
-    AudioSys.menuSelect();
+    AudioSys.shopBuy();
     refreshShopUi();
     syncHud();
     return true;
@@ -488,7 +488,7 @@ const Game = (() => {
       players[idx - 1].score = CFG.SHOP_START_SCORE || 0;
     } else {
       const p = players[idx - 1];
-      Object.assign(p, { cx, cy: 24, dir: 0, alive: true, spawnFx: 30, cooldown: 0 });
+      Object.assign(p, { cx, cy: 24, dir: 0, alive: true, spawnFx: 30, cooldown: 0, onWater: false });
       p.bullets = [];
     }
     const p = players[idx - 1];
@@ -911,6 +911,15 @@ const Game = (() => {
     return !!(map[y] && map[y][x] === 5);
   }
 
+  // 水面：车体中心格为地形 3（轮船渡水）
+  function onWater(tank) {
+    if (!tank || !tank.alive) return false;
+    const s = tank.size || 1;
+    const x = Math.floor(tank.cx + s / 2);
+    const y = Math.floor(tank.cy + s / 2);
+    return !!(map[y] && map[y][x] === 3);
+  }
+
   // 无输入时沿 slideDir 继续滑行；撞墙或离冰则清除惯性
   function applyIceSlide(tank, speed, assist) {
     if (!tank || tank.slideDir < 0 || !onIce(tank)) {
@@ -1059,6 +1068,7 @@ const Game = (() => {
       if (Math.abs(ob.x - b.x) < 0.3 && Math.abs(ob.y - b.y) < 0.3) {
         b.dead = true; ob.dead = true;
         FX.hit(b.x, b.y);
+        AudioSys.clash();
         return;
       }
     }
@@ -1775,18 +1785,21 @@ const Game = (() => {
   function applyPowerupEffect(p, kind) {
     switch (kind) {
       case "star": p.level = Math.min(3, p.level + 1); break;
-      case "helmet": p.shield = 600; break;
       case "bomb":
         for (const e of [...enemies]) {
           if (e.alive && e.spawnFx <= 0 && e.kind !== "boss") killEnemy(e, p.kind === "p1" ? 1 : 2);
         }
         AudioSys.bigBoom();
         break;
-      case "timer": freezeTimer = 480; break;
+      case "timer":
+        freezeTimer = 480;
+        AudioSys.timer();
+        break;
       case "wall":
         for (const [x, y] of baseWalls)
           if (map[y] && map[y][x] !== undefined) { map[y][x] = 2; Render.updateTile(x, y, 2); }
         baseSteelTimer = 1200;
+        AudioSys.wall();
         break;
       case "life":
         p.lives++;
@@ -1796,10 +1809,12 @@ const Game = (() => {
         break;
       case "boot":
         p.boostTimer = Math.max(p.boostTimer, 480);
+        AudioSys.boot();
         break;
       case "heal":
         p.maxHp = playerMaxHp();
         p.hp = p.maxHp;
+        AudioSys.heal();
         break;
       case "emp":
         for (const e of enemies) {
@@ -1811,10 +1826,11 @@ const Game = (() => {
           boss.bullets.length = 0;
         }
         freezeTimer = Math.max(freezeTimer, 300); // 附带 5 秒短冻结
-        AudioSys.bigBoom();
+        AudioSys.emp();
         break;
       case "ship":
         p.ship = true; // 永久渡水，直到阵亡
+        AudioSys.ship();
         break;
       case "heli":
         // 变身武装直升机 25 秒：无视地形飞行（速度同疾行）、满级穿甲 + 连射、空中无敌；
@@ -1827,10 +1843,16 @@ const Game = (() => {
       case "rapid":
         p.rapidTimer = Math.max(p.rapidTimer, 420);
         if (p.level < 1) p.level = 1;
+        AudioSys.rapid();
+        break;
+      case "helmet":
+        p.shield = 600;
+        AudioSys.helmet();
         break;
     }
     GamepadInput.rumble(padSlotOf(p.kind === "p1" ? 0 : 1), 120, 0.6, 0.3);
-    if (kind !== "life" && kind !== "heli") AudioSys.powerup();
+    // 未单独配音的种类（目前仅 star）仍走经典道具琶音
+    if (kind === "star") AudioSys.powerup();
     const c = p.center();
     FX.text(c.x, c.y - 0.6, PU_NAMES[kind] || "", "#ffd23f");
   }
@@ -1922,7 +1944,8 @@ const Game = (() => {
 
     if (freezeTimer > 0) {
       freezeTimer--;
-      if (freezeTimer > 0 && frameNo % 10 === 0) {
+      if (freezeTimer === 0) AudioSys.thaw();
+      else if (frameNo % 10 === 0) {
         for (const e of enemies) if (e.alive && e.kind !== "boss") FX.freezeAura(e.cx + 0.5, e.cy + 0.5);
       }
     }
@@ -1933,6 +1956,7 @@ const Game = (() => {
       if (baseSteelTimer === 0) {
         for (const [x, y, t] of baseWalls)
           if (map[y] && map[y][x] === 2) { map[y][x] = t; Render.updateTile(x, y, t); }
+        AudioSys.wallFade();
       }
     }
 
@@ -1985,6 +2009,15 @@ const Game = (() => {
           applyIceSlide(p, pSpeed, false);
         }
         if (fly && frameNo % 15 === 0) AudioSys.rotor();
+        // 地面：冰上移动/滑行摩擦音；轮船刚踏入水面播水花
+        if (!fly) {
+          if (p.moved && onIce(p) && frameNo % 8 === 0) AudioSys.ice();
+          if (p.ship) {
+            const wet = onWater(p);
+            if (wet && !p.onWater) AudioSys.splash();
+            p.onWater = wet;
+          } else p.onWater = false;
+        }
         if ((keys[km.fire] || GamepadInput.firing(gp) || (i === 0 && touchFire)) && p.spawnFx <= 0) {
           // 直升机按满级火力（弹速 ×1.5）+ 连射（弹速 ×1.25）结算
           const fl = fly ? 3 : p.level;

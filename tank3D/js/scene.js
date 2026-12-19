@@ -1362,13 +1362,9 @@ const Scene3D = (() => {
         const bm = bulletPool[i];
         bm.visible = true;
         // 炮口高度；朝向与坦克同 yaw（局部 −Z 前进）。
-        // 直升机弹道：从悬停高度在 HELI_DIVE 格内俯冲到地面弹道高度、之后贴地平飞——
-        // 高空平飞有近一格的屏幕视差（看着从敌人头顶掠过、逻辑上偏一格），俯冲后视觉与落点收敛
-        let bh = wantPower >= 2 ? 0.62 : 0.58;
-        if (b.heli) {
-          const t = b.dist != null ? Math.max(0, 1 - b.dist / (CFG.HELI_DIVE || 2.6)) : 1;
-          bh += (CFG.HELI_HOVER - bh) * t * t; // t² 缓动：出膛平飞 → 越飞越陡下坠
-        }
+        // 直升机弹也走地面弹道高度：命中 / 与敌弹对撞都按 2D 地面坐标，
+        // 若画在悬停高度，斜角相机下会偏近一格，看起来擦过敌弹或坦克却抵消/打不中。
+        const bh = wantPower >= 2 ? 0.62 : 0.58;
         bm.position.set(b.x, bh, b.y);
         const dir = (b.dir | 0) & 3;
         bm.rotation.y = Tanks3D.yawFromDir(dir);

@@ -12,6 +12,8 @@ const AudioSys = (() => {
   let bgmGen = 0;       // 代际号：防止旧音符在 stop 后继续调度
   let muted = false;
   let volume = 0.8;     // 总音量 0-1（持久化由 game 层负责）
+  let lastEnemyFire = 0; // 敌军开火节流（音频时钟）
+  let lastIce = 0;       // 冰面摩擦节流（音频时钟）
 
   const SFX_LEVEL = 0.55;  // 音效总线基础增益
   const MUS_LEVEL = 0.42;  // 音乐总线基础增益
@@ -492,5 +494,84 @@ const AudioSys = (() => {
       [N.C5, 0.07], [N.D5, 0.07], [N.Ds5, 0.07],
       [N.G5, 0.07], [N.C6, 0.07], [N.Ds6, 0.2],
     ], "square", 0.11),
+
+    // ---- 战斗补齐音 ----
+    // 敌军开火：比玩家更闷更低；约 40ms 内连发只播一次，避免齐射叠成噪声
+    enemyFire: () => {
+      if (muted) return;
+      const c = ac();
+      if (!c) return;
+      const now = c.currentTime;
+      if (now - lastEnemyFire < 0.04) return;
+      lastEnemyFire = now;
+      tone("square", 520, 160, 0.05, 0.07);
+      blip(280, 0.028, 0.035, 0.008);
+    },
+    // 两弹对撞：短金属叮（比钢墙反弹更高更短）
+    clash: () => {
+      blip(1960, 0.028, 0.07);
+      blip(980, 0.04, 0.045, 0.015);
+      noise(0.04, 0.08, 3200, null, 800);
+    },
+    // 冰面摩擦：滑动中由 game 按帧调用，这里再卡约 80ms
+    ice: () => {
+      if (muted) return;
+      const c = ac();
+      if (!c) return;
+      const now = c.currentTime;
+      if (now - lastIce < 0.08) return;
+      lastIce = now;
+      noise(0.05, 0.045, 5200, null, 1800);
+    },
+    // 刚踏入水面：短水花（停在水里不循环）
+    splash: () => {
+      noise(0.12, 0.12, 900, null, 220);
+      tone("triangle", 180, 70, 0.1, 0.06);
+    },
+    shopBuy: () => {
+      blip(N.E6, 0.04, 0.08);
+      blip(N.G6, 0.07, 0.09, 0.045);
+    },
+    // 冻结到期：下行短音
+    thaw: () => jingle([[N.G5, 0.06], [N.E5, 0.06], [N.C5, 0.1]], "triangle", 0.08),
+    // 基地钢墙到期：金属散落
+    wallFade: () => {
+      blip(1400, 0.04, 0.07);
+      noise(0.12, 0.1, 1800, null, 400);
+      tone("square", 220, 90, 0.1, 0.06);
+    },
+    helmet: () => {
+      tone("sine", 440, 880, 0.18, 0.08);
+      tone("sine", 660, 1320, 0.16, 0.05, 0.04);
+    },
+    heal: () => jingle([[N.E4, 0.06], [N.G4, 0.06], [N.C5, 0.12]], "triangle", 0.1),
+    boot: () => {
+      noise(0.16, 0.1, 800, null, 2400);
+      tone("sawtooth", 200, 520, 0.14, 0.06);
+    },
+    rapid: () => {
+      blip(700, 0.03, 0.07);
+      blip(780, 0.03, 0.07, 0.05);
+      blip(860, 0.04, 0.08, 0.1);
+    },
+    // 轮船道具：与 splash 同族、略长
+    ship: () => {
+      noise(0.18, 0.14, 1000, null, 180);
+      tone("triangle", 200, 80, 0.16, 0.07);
+    },
+    timer: () => {
+      jingle([[N.C6, 0.05], [N.G5, 0.05], [N.C6, 0.08]], "triangle", 0.09);
+      tone("sine", 1200, 400, 0.16, 0.05);
+    },
+    wall: () => {
+      noise(0.1, 0.14, 700, null, 150);
+      blip(180, 0.06, 0.1);
+      blip(1400, 0.04, 0.06, 0.04);
+    },
+    emp: () => {
+      tone("sawtooth", 180, 1400, 0.22, 0.1);
+      tone("square", 90, 40, 0.2, 0.08, 0.04);
+      noise(0.18, 0.12, 4000, null, 600);
+    },
   };
 })();

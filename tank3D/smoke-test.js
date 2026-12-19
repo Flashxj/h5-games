@@ -708,6 +708,8 @@ if (G) {
       AS.startBgm("boss", 1); AS.setBossBgmTier(2); AS.setBossBgmTier(3); AS.setBossBgmTier(3); AS.stopBgm();
       AS.bossAppear(); AS.chargeWarn(); AS.chargeRush(); AS.summon(); AS.ringShot(); AS.hiScore();
       AS.fusion();
+      AS.enemyFire(); AS.clash(); AS.ice(); AS.splash(); AS.shopBuy(); AS.thaw(); AS.wallFade();
+      AS.helmet(); AS.heal(); AS.boot(); AS.rapid(); AS.ship(); AS.timer(); AS.wall(); AS.emp();
     } catch (e) { audioSafe = false; console.log("  异常: " + e.message); }
     check("音频模块无头环境空安全", audioSafe);
     check("Boss BGM 换档无副作用", AS.bossBgmTier === 0);
@@ -1335,6 +1337,37 @@ if (G) {
     p.cooldown = 0;
     check("第三发被弹容拦下", p.fire(C.BULLET_SPEED) === false);
     p.bullets.length = 0;
+
+    // 直升机弹与敌弹同列对飞应互相抵消（命中按地面 2D 坐标，与坦克弹同一套对撞）
+    {
+      p.heliT = 600; p.cx = 4; p.cy = 8; p.dir = 1; p.cooldown = 0;
+      let host = G.debug().enemies.find(e => e.alive) || G.debug().enemies[0];
+      if (!host) {
+        ticks(180);
+        host = G.debug().enemies[0];
+      }
+      check("对撞测试有敌弹宿主", !!host);
+      if (host) {
+        host.alive = true; host.dying = 0; host.spawnFx = 0;
+        host.cx = 16; host.cy = 8; host.dir = 3; host.cooldown = 0; host.bullets.length = 0;
+        p.fire(C.BULLET_SPEED * 1.5 * 1.25);
+        check("直升机弹已出膛", p.bullets.length === 1 && p.bullets[0].heli === true);
+        host.fire(C.BULLET_SPEED * 0.75);
+        host.cooldown = 9999;
+        check("敌弹已出膛", host.bullets.length === 1);
+        let clashed = false;
+        for (let t = 0; t < 80 && !clashed; t++) {
+          p.cx = 4; p.cy = 8; p.dir = 1; p.heliT = 600;
+          host.cx = 16; host.cy = 8; host.dir = 3; host.cooldown = 9999;
+          ticks(1);
+          if (p.bullets.length === 0 && host.bullets.length === 0) clashed = true;
+        }
+        check("直升机弹可抵消敌弹", clashed);
+        p.bullets.length = 0;
+        host.bullets.length = 0;
+        host.alive = false; host.dying = 0;
+      }
+    }
 
     // 空中无敌：护盾清零、站在空地上，敌弹打在身上不扣血；对照：落地后同一发弹会扣血
     if (corridor) {
