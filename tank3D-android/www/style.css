@@ -600,6 +600,13 @@ canvas.webgl-board.ready { opacity: 1; }
   letter-spacing: 3px;
   color: var(--sand);
 }
+.menu-dev {
+  margin-top: 2px;
+  font-size: 0.62rem;
+  letter-spacing: 1.5px;
+  color: var(--dim);
+  opacity: 0.85;
+}
 .menu-actions {
   display: flex;
   flex-direction: column;
@@ -1127,6 +1134,7 @@ canvas.webgl-board.ready { opacity: 1; }
   display: none;
 }
 .touch-ui:not(.hidden) { display: block; }
+/* #tc-pad = 感应区；.tc-pad-face = 可见圆盘（可小于感应区） */
 .tc-pad {
   position: absolute;
   left: 14px;
@@ -1134,10 +1142,23 @@ canvas.webgl-board.ready { opacity: 1; }
   width: 108px;
   height: 108px;
   border-radius: 50%;
-  background: rgba(20, 24, 30, 0.55);
-  border: 1.5px solid rgba(255, 255, 255, 0.18);
+  background: transparent;
+  border: none;
   pointer-events: auto;
   touch-action: none;
+}
+.tc-pad-face {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 100%;
+  height: 100%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: rgba(20, 24, 30, 0.55);
+  border: 1.5px solid rgba(255, 255, 255, 0.18);
+  pointer-events: none;
+  box-sizing: border-box;
 }
 .tc-stick {
   position: absolute;
@@ -1148,6 +1169,8 @@ canvas.webgl-board.ready { opacity: 1; }
   border: 1.5px solid rgba(255, 255, 255, 0.3);
   transform: translate(-50%, -50%);
   backdrop-filter: blur(2px);
+  pointer-events: none;
+  z-index: 1;
 }
 .tc-fire {
   position: absolute;
@@ -1307,6 +1330,10 @@ html.is-touch body {
     env(safe-area-inset-bottom, 0px)
     env(safe-area-inset-left, 0px);
 }
+/* 开战全屏吃满（沉浸式下安全区也交给战场，按钮可压在边缘土地） */
+html.is-touch.touch-play body {
+  padding: 0;
+}
 html.is-touch body .page-bg { position: fixed; }
 html.is-touch body .topbar {
   max-width: none;
@@ -1321,6 +1348,19 @@ html.is-touch body .stat-label { font-size: 0.55rem; }
 html.is-touch body .stat-value { font-size: 0.82rem; }
 html.is-touch body .top-stage-title { font-size: 0.58rem; min-height: 1.2em; }
 
+/* 开战：顶栏彻底不占高度（此前黑色顶栏是战场变小的主因） */
+html.is-touch.touch-play body .topbar {
+  height: 0 !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  opacity: 0;
+  visibility: hidden;
+  overflow: hidden;
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
 html.is-touch body main {
   flex: 1;
   min-height: 0;
@@ -1330,6 +1370,7 @@ html.is-touch body main {
   flex-direction: column;
   align-items: stretch;
 }
+html.is-touch.touch-play body main { flex: 1; min-height: 0; }
 /* 键盘说明在手机上无用，整条收掉省高度 */
 html.is-touch body .sys-bar { display: none !important; }
 html.is-touch body .menu-help,
@@ -1345,6 +1386,11 @@ html.is-touch body .game-layout {
   gap: 4px;
   padding: 2px 4px 4px;
 }
+/* 开战：无间隙铺满，侧栏不占宽，HUD/按钮叠在战场两侧「土地」上 */
+html.is-touch.touch-play body .game-layout {
+  gap: 0;
+  padding: 0;
+}
 html.is-touch body .rail {
   width: 0;
   min-width: 0;
@@ -1352,33 +1398,61 @@ html.is-touch body .rail {
   justify-content: flex-start;
   gap: 4px;
 }
-/* 开战：左右各留一条操控带，HUD 缩在侧栏上半 */
-html.is-touch.touch-play .rail {
-  width: clamp(84px, 12.5vw, 112px);
+html.is-touch.touch-play body .rail {
+  width: 0 !important;
+  min-width: 0 !important;
+  flex: 0 0 0;
+  overflow: visible;
 }
 html.is-touch body .pilot-block {
   width: 100%;
   min-width: 0;
 }
+/* 开战：玩家信息浮在战场四角土地上，不再挤占中间宽度 */
+html.is-touch.touch-play body #pilot-p1,
+html.is-touch.touch-play body #pilot-p2 {
+  position: absolute;
+  z-index: 9;
+  width: auto;
+  max-width: 118px;
+  pointer-events: none;
+}
+html.is-touch.touch-play body #pilot-p1 { left: 6px; top: 4px; }
+/* P2 靠最右侧；敌情在其左侧并排（见 .board-hud-tr） */
+html.is-touch.touch-play body #pilot-p2 { right: 4px; top: 4px; }
 html.is-touch body .panel-pilot {
   padding: 6px 7px;
   border-radius: 8px;
+}
+html.is-touch.touch-play body .panel-pilot {
+  padding: 4px 6px;
+  background: rgba(12, 10, 8, 0.55);
+  backdrop-filter: blur(3px);
+  box-shadow: none;
 }
 html.is-touch body .panel-head {
   font-size: 0.66rem;
   margin-bottom: 4px;
   gap: 4px;
 }
+html.is-touch.touch-play body .panel-head {
+  font-size: 0.58rem;
+  margin-bottom: 2px;
+}
 html.is-touch body .row { font-size: 0.62rem; padding: 1px 0; }
+html.is-touch.touch-play body .row { font-size: 0.56rem; }
 html.is-touch body .row-armor,
 html.is-touch body .row-weapon,
 html.is-touch body .pips { display: none; }
 html.is-touch body .bar.mini-hp { margin: 2px 0 4px; height: 5px; }
+html.is-touch.touch-play body .bar.mini-hp { display: none; }
 html.is-touch body .bag-slots { gap: 4px; }
 html.is-touch body .bag-slot { width: 30px; height: 30px; border-radius: 5px; }
 html.is-touch body .bag-slot img { width: 22px; height: 22px; }
+html.is-touch.touch-play body .bag-slot { width: 26px; height: 26px; }
+html.is-touch.touch-play body .bag-slot img { width: 18px; height: 18px; }
 
-/* 战场：在侧栏之间按宽高比塞满可用区域 */
+/* 战场：菜单态略留边；开战态按视口最大化（允许宽/高顶满） */
 html.is-touch body .board-wrap {
   flex: 1 1 auto;
   align-self: center;
@@ -1390,16 +1464,28 @@ html.is-touch body .board-wrap {
   width: min(var(--board-max-w), calc(var(--board-max-h) * var(--board-aspect)));
   height: min(var(--board-max-h), calc(var(--board-max-w) / var(--board-aspect)));
 }
-html.is-touch.touch-play .board-wrap {
-  --rail: clamp(84px, 12.5vw, 112px);
-  --board-max-h: calc(100dvh - 34px);
-  --board-max-w: calc(100vw - (var(--rail) * 2) - 16px);
+html.is-touch.touch-play body .board-wrap {
+  --board-max-h: 100dvh;
+  --board-max-w: 100vw;
+  width: min(var(--board-max-w), calc(var(--board-max-h) * var(--board-aspect)));
+  height: min(var(--board-max-h), calc(var(--board-max-w) / var(--board-aspect)));
+  border-radius: 0;
+  border-color: transparent;
+  box-shadow: none;
 }
 html.is-touch body .board-hud-tr {
   top: 6px;
   right: 6px;
   width: min(34%, 120px);
   gap: 4px;
+}
+/* 开战：敌情与玩家二并排在右上（敌情在左、P2 在右），不居中挡战场 */
+html.is-touch.touch-play body .board-hud-tr {
+  top: 4px;
+  left: auto;
+  right: 122px; /* ≈ P2 浮层宽度，留出并排空隙 */
+  transform: none;
+  width: min(32%, 118px);
 }
 html.is-touch body .board-hud-tr .panel { padding: 6px 7px; }
 html.is-touch body .panel-title { font-size: 0.58rem; margin-bottom: 4px; }
@@ -1412,26 +1498,38 @@ html.is-touch body .boss-warn span {
   letter-spacing: 3px;
 }
 
-/* 触控落在左右侧栏，不叠战场 */
+/* 触控叠在战场左右「土地」上（可接受挡墙外泥土，不挡钢墙内） */
 html.is-touch body .touch-ui {
   position: absolute;
   inset: 0;
   z-index: 8;
 }
 html.is-touch body .tc-pad {
-  left: 4px;
-  bottom: 8px;
-  /* 略加大触控盘，跟手更稳；外圈透明热区靠 padding 扩大可点范围 */
+  left: 0;
+  bottom: 4px;
+  /* 感应区放大；可见圆盘仍由 .tc-pad-face 保持原尺寸 */
+  width: clamp(132px, 20vw, 172px);
+  height: clamp(132px, 20vw, 172px);
+  background: transparent;
+  border: none;
+  border-radius: 50%;
+  padding: 0;
+}
+html.is-touch.touch-play body .tc-pad {
+  /* 与右侧开火簇对称：左右各留相近边距 */
+  left: clamp(4px, 1vw, 10px);
+  bottom: 2px;
+}
+html.is-touch body .tc-pad-face {
   width: clamp(84px, 13vw, 112px);
   height: clamp(84px, 13vw, 112px);
-  padding: 6px;
   background: rgba(12, 10, 8, 0.42);
-  border-color: rgba(255, 230, 180, 0.22);
-  box-sizing: border-box;
+  border: 1.5px solid rgba(255, 230, 180, 0.22);
 }
 html.is-touch body .tc-stick {
-  width: 42%;
-  height: 42%;
+  /* 相对感应区百分比会显得过大；按可见盘比例约 42% */
+  width: clamp(36px, 5.5vw, 48px);
+  height: clamp(36px, 5.5vw, 48px);
   will-change: transform;
 }
 html.is-touch body .tc-fire {
@@ -1442,6 +1540,11 @@ html.is-touch body .tc-fire {
   height: clamp(64px, 10vw, 88px);
   font-size: 0.72rem;
 }
+html.is-touch.touch-play body .tc-fire {
+  /* 往左挪：与左侧摇杆可见盘中心大致对称（不要贴死右边缘） */
+  right: clamp(28px, 4.5vw, 48px);
+  bottom: 6px;
+}
 html.is-touch body .tc-item {
   right: 14px;
   bottom: calc(12px + clamp(64px, 10vw, 88px) + 10px);
@@ -1450,6 +1553,10 @@ html.is-touch body .tc-item {
   height: clamp(46px, 7.5vw, 58px);
   font-size: 0.62rem;
 }
+html.is-touch.touch-play body .tc-item {
+  right: clamp(34px, 5.5vw, 56px);
+  bottom: calc(6px + clamp(64px, 10vw, 88px) + 8px);
+}
 html.is-touch body .tc-pause {
   right: 10px;
   top: 6px;
@@ -1457,6 +1564,12 @@ html.is-touch body .tc-pause {
   height: 36px;
   border-radius: 8px;
   background: rgba(12, 10, 8, 0.55);
+}
+html.is-touch.touch-play body .tc-pause {
+  /* 开火簇上方，避开右上角 P2 */
+  top: auto;
+  bottom: calc(6px + clamp(64px, 10vw, 88px) + clamp(46px, 7.5vw, 58px) + 18px);
+  right: clamp(40px, 6vw, 62px);
 }
 
 /* 遮罩全屏：不再受 board-wrap 裁切，也不出页面滚动条 */
@@ -1486,6 +1599,7 @@ html.is-touch body .overlay-card h2 {
 html.is-touch body .menu-card { padding: 16px 18px 12px; gap: 8px; }
 html.is-touch body .menu-title { font-size: 1.35rem; letter-spacing: 3px; }
 html.is-touch body .menu-sub { font-size: 0.62rem; letter-spacing: 2px; }
+html.is-touch body .menu-dev { font-size: 0.55rem; letter-spacing: 1px; }
 html.is-touch body .menu-btn {
   font-size: 0.88rem;
   padding: 9px 14px;
@@ -1617,8 +1731,16 @@ html.is-touch body .banner-name { font-size: 0.92rem; letter-spacing: 4px; }
   html.is-touch body .shop-item .pr { font-size: 0.46rem; }
   html.is-touch body #btn-shop-go { padding: 8px; font-size: 0.78rem; }
   html.is-touch body .tc-pad {
+    width: clamp(120px, 18vw, 148px);
+    height: clamp(120px, 18vw, 148px);
+  }
+  html.is-touch body .tc-pad-face {
     width: clamp(78px, 12vw, 96px);
     height: clamp(78px, 12vw, 96px);
+  }
+  html.is-touch body .tc-stick {
+    width: clamp(32px, 5vw, 42px);
+    height: clamp(32px, 5vw, 42px);
   }
   html.is-touch body .tc-fire {
     width: clamp(56px, 9vw, 72px);
@@ -1629,8 +1751,8 @@ html.is-touch body .banner-name { font-size: 0.92rem; letter-spacing: 4px; }
     height: 42px;
     bottom: calc(10px + clamp(56px, 9vw, 72px) + 8px);
   }
-  html.is-touch.touch-play .rail { width: clamp(80px, 12vw, 100px); }
-  html.is-touch.touch-play .board-wrap {
-    --rail: clamp(80px, 12vw, 100px);
+  html.is-touch.touch-play body .board-wrap {
+    --board-max-h: 100dvh;
+    --board-max-w: 100vw;
   }
 }

@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 经典俯视坦克（炮口朝上）：履带 + 车体 + 炮塔 + 长炮管 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 左履带 -->
+    <path
+        android:fillColor="#3A2E16"
+        android:pathData="M22,34 h14 v42 h-14 z" />
+    <path
+        android:fillColor="#5A4820"
+        android:pathData="M25,37 h8 v36 h-8 z" />
+    <!-- 左轮 -->
+    <path android:fillColor="#1C180E" android:pathData="M26,40 h6 v5 h-6 z" />
+    <path android:fillColor="#1C180E" android:pathData="M26,50 h6 v5 h-6 z" />
+    <path android:fillColor="#1C180E" android:pathData="M26,60 h6 v5 h-6 z" />
+    <path android:fillColor="#1C180E" android:pathData="M26,70 h6 v5 h-6 z" />
+
+    <!-- 右履带 -->
+    <path
+        android:fillColor="#3A2E16"
+        android:pathData="M72,34 h14 v42 h-14 z" />
+    <path
+        android:fillColor="#5A4820"
+        android:pathData="M75,37 h8 v36 h-8 z" />
+    <path android:fillColor="#1C180E" android:pathData="M76,40 h6 v5 h-6 z" />
+    <path android:fillColor="#1C180E" android:pathData="M76,50 h6 v5 h-6 z" />
+    <path android:fillColor="#1C180E" android:pathData="M76,60 h6 v5 h-6 z" />
+    <path android:fillColor="#1C180E" android:pathData="M76,70 h6 v5 h-6 z" />
+
+    <!-- 车体底层 -->
+    <path
+        android:fillColor="#A07818"
+        android:pathData="M36,38 h36 v34 h-36 z" />
+    <!-- 车体主色 -->
+    <path
+        android:fillColor="#D6AA28"
+        android:pathData="M38,40 h32 v30 h-32 z" />
+    <!-- 前装甲亮 -->
+    <path
+        android:fillColor="#F5D25A"
+        android:pathData="M38,40 h32 v7 h-32 z" />
+    <!-- 后暗 -->
+    <path
+        android:fillColor="#A07818"
+        android:pathData="M38,64 h32 v6 h-32 z" />
+    <!-- 侧亮条 -->
+    <path android:fillColor="#FFFADC" android:pathData="M36,44 h3 v20 h-3 z" />
+    <path android:fillColor="#FFFADC" android:pathData="M69,44 h3 v20 h-3 z" />
+    <!-- 车头 V -->
+    <path android:fillColor="#FFFADC" android:pathData="M52,41 h4 v2 h-4 z" />
+    <path android:fillColor="#FFFADC" android:pathData="M49,43 h3 v2 h-3 z" />
+    <path android:fillColor="#FFFADC" android:pathData="M56,43 h3 v2 h-3 z" />
+
+    <!-- 炮塔底座 -->
+    <path
+        android:fillColor="#A07818"
+        android:pathData="M42,46 h24 v20 h-24 z" />
+    <path
+        android:fillColor="#E8BC30"
+        android:pathData="M44,48 h20 v16 h-20 z" />
+    <path
+        android:fillColor="#FFE68C"
+        android:pathData="M44,48 h20 v5 h-20 z" />
+    <!-- 顶灯 -->
+    <path android:fillColor="#FFFADC" android:pathData="M51,53 h6 v5 h-6 z" />
+    <path android:fillColor="#FFFADC" android:pathData="M52,62 h4 v2 h-4 z" />
+
+    <!-- 炮盾 -->
+    <path
+        android:fillColor="#FFE68C"
+        android:pathData="M46,42 h16 v5 h-16 z" />
+
+    <!-- 炮管 -->
+    <path
+        android:fillColor="#A0A09B"
+        android:pathData="M48,14 h12 v30 h-12 z" />
+    <path
+        android:fillColor="#E6E6E2"
+        android:pathData="M51,14 h6 v30 h-6 z" />
+    <!-- 炮管环 -->
+    <path android:fillColor="#A0A09B" android:pathData="M48,20 h12 v3 h-12 z" />
+    <path android:fillColor="#A0A09B" android:pathData="M48,30 h12 v3 h-12 z" />
+    <!-- 炮口 -->
+    <path
+        android:fillColor="#E6E6E2"
+        android:pathData="M45,10 h18 v6 h-18 z" />
+    <path
+        android:fillColor="#FFFADC"
+        android:pathData="M48,7 h12 v4 h-12 z" />
+
+    <!-- 天线 -->
+    <path android:fillColor="#FFFADC" android:pathData="M70,22 h3 v22 h-3 z" />
+    <path android:fillColor="#FFFADC" android:pathData="M69,18 h5 v5 h-5 z" />
+</vector>

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <meta name="description" content="坦克大战 3D · Three.js 立体复刻：36 关、Boss（第 4/8/12/16/20/24/28/32/36 关）、主菜单无尽（通关后解锁）、通关结局字幕、双人、头顶血条">
 <meta name="theme-color" content="#1a1610">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='18' fill='%230a0c10'/%3E%3Crect x='18' y='30' width='64' height='46' rx='6' fill='%23e8c93f'/%3E%3Crect x='10' y='26' width='8' height='54' rx='3' fill='%23a8892a'/%3E%3Crect x='82' y='26' width='8' height='54' rx='3' fill='%23a8892a'/%3E%3Crect x='44' y='8' width='12' height='30' rx='3' fill='%23f5f5f5'/%3E%3C/svg%3E">
+<link rel="icon" href="favicon.png" type="image/png">
 <title>坦克大战 3D · TANK BATTLE</title>
 <!-- 零外部资源：不引 Web 字体（Google Fonts 已移除），字体用 style.css 里的系统字体回退 -->
 <link rel="stylesheet" href="style.css">
@@ -79,6 +79,7 @@
           <div class="menu-brand">
             <div class="menu-title">坦克大战 3D</div>
             <div class="menu-sub">立体战场 · 保卫基地</div>
+            <div class="menu-dev">开发者 xiejian</div>
           </div>
           <div class="menu-actions">
             <button class="menu-btn selected" data-mode="0">单人闯关</button>
@@ -214,7 +215,10 @@
 
     <!-- 触控：放在 board 外，手机横屏时落在左右侧栏，不挡战场 -->
     <div id="touch-ui" class="touch-ui hidden">
-      <div id="tc-pad" class="tc-pad"><div id="tc-stick" class="tc-stick"></div></div>
+      <div id="tc-pad" class="tc-pad" aria-label="方向">
+        <div class="tc-pad-face" aria-hidden="true"></div>
+        <div id="tc-stick" class="tc-stick"></div>
+      </div>
       <button id="tc-fire" class="tc-fire" type="button">FIRE</button>
       <button id="tc-item" class="tc-item" type="button">道具</button>
       <button id="tc-pause" class="tc-pause" type="button">II</button>

@@ -12,6 +12,7 @@
 | `bomber/` | 炸弹人 | SVG data-URI 精灵 + WebAudio 合成 | [bomber/AGENTS.md](bomber/AGENTS.md) |
 | `tank/` | 坦克大战 | 固定时间步 + 流场 AI + 离屏渲染 | [tank/AGENTS.md](tank/AGENTS.md) |
 | `tank3D/` | 坦克大战 3D | 同 tank + Three.js r170 本地 IIFE | [tank3D/AGENTS.md](tank3D/AGENTS.md) |
+| `tank3D-android/` | 坦克大战 3D 手机版 | tank3D + Capacitor WebView + 局域网合作（Kotlin WebSocket 插件，npm 仅构建用） | [tank3D-android/AGENTS.md](tank3D-android/AGENTS.md) |
 | `bomber3D/` | 炸弹人 3D | 同 bomber + Three.js r170 本地 IIFE | [bomber3D/AGENTS.md](bomber3D/AGENTS.md) |
 
 根目录 `index.html` 是卡片式导航页，**新增游戏后要把卡片加进去**。

@@ -3080,24 +3080,29 @@ const Game = (() => {
   }
 
   // ---- 触屏 ----
-  // 跟手要点：摇杆行程跟盘半径走（旧版写死 24px，盘大了杆几乎不动）；
-  // 四向切换加滞回，避免对角线附近来回抖；死区按盘尺寸比例算。
+  // 坦克只走四向：用「主轴 + 轻微横屏偏置」判定；杆头视觉也贴到四向，
+  // 避免手指在对角线、车子却只走单轴时「眼手不一致」的怪感。
+  // 外观盘 .tc-pad-face 尺寸不变；#tc-pad 是更大的透明感应区。
   function setupTouch() {
     const pad = $("tc-pad"), stick = $("tc-stick"), fire = $("tc-fire");
     if (!pad || !fire) return;
+    const face = pad.querySelector(".tc-pad-face");
     let padId = null;
+    // 横屏拇指标定：略偏左右（1.18），减少「想左右却判成上下」
+    const H_BIAS = 1.18;
     const dirFromDelta = (dx, dy) => {
-      const ax = Math.abs(dx), ay = Math.abs(dy);
-      // 滞回：当前轴仍占优时保持，直到另一轴明显更大才切向
-      if (touchDir === 0 || touchDir === 2) {
-        if (ay >= ax * 0.72) return dy > 0 ? 2 : 0;
-        return dx > 0 ? 1 : 3;
-      }
-      if (touchDir === 1 || touchDir === 3) {
-        if (ax >= ay * 0.72) return dx > 0 ? 1 : 3;
-        return dy > 0 ? 2 : 0;
-      }
-      return ax > ay ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0);
+      const ax = Math.abs(dx) * H_BIAS;
+      const ay = Math.abs(dy);
+      if (ax >= ay) return dx >= 0 ? 1 : 3;
+      return dy >= 0 ? 2 : 0;
+    };
+    const placeStick = (dir, mag) => {
+      let sx = 0, sy = 0;
+      if (dir === 0) sy = -mag;
+      else if (dir === 1) sx = mag;
+      else if (dir === 2) sy = mag;
+      else if (dir === 3) sx = -mag;
+      stick.style.transform = `translate(calc(-50% + ${sx}px), calc(-50% + ${sy}px))`;
     };
     const updateDir = (e) => {
       if (e.cancelable) e.preventDefault();
@@ -3105,16 +3110,33 @@ const Game = (() => {
       const dx = e.clientX - (r.left + r.width / 2);
       const dy = e.clientY - (r.top + r.height / 2);
       const dist = Math.hypot(dx, dy);
-      const radius = Math.min(r.width, r.height) * 0.5;
-      const dead = Math.max(6, radius * 0.16);
-      const travel = Math.max(18, radius * 0.72);
+      const fr = face ? face.getBoundingClientRect() : r;
+      const visualR = Math.min(fr.width, fr.height) * 0.5;
+      const dead = Math.max(10, visualR * 0.22);
+      const travel = Math.max(20, visualR * 0.78);
       if (dist < dead) {
+        // 回中即停：不再沿用旧方向，避免「杆已回中车还在跑偏」
+        touchDir = -1;
         stick.style.transform = "translate(-50%, -50%)";
-        return; // 留在死区：保持上一方向，松手才清零
+        return;
       }
-      touchDir = dirFromDelta(dx, dy);
-      const k = Math.min(dist, travel) / dist;
-      stick.style.transform = `translate(calc(-50% + ${dx * k}px), calc(-50% + ${dy * k}px))`;
+      // 轻滞回：新主轴要比当前轴明显一点才切换，防抖但不锁死
+      let next = dirFromDelta(dx, dy);
+      if (touchDir >= 0 && next !== touchDir) {
+        const curVert = touchDir === 0 || touchDir === 2;
+        const nextVert = next === 0 || next === 2;
+        if (curVert !== nextVert) {
+          const ax = Math.abs(dx) * H_BIAS, ay = Math.abs(dy);
+          const dominant = curVert ? ay : ax;
+          const other = curVert ? ax : ay;
+          if (other < dominant * 1.08) next = touchDir;
+        } else {
+          // 同轴反向（上↔下 / 左↔右）立即切，不滞回
+          next = dirFromDelta(dx, dy);
+        }
+      }
+      touchDir = next;
+      placeStick(touchDir, Math.min(dist, travel));
     };
     const end = (e) => {
       if (e.pointerId === padId) {
@@ -3135,7 +3157,6 @@ const Game = (() => {
     fire.addEventListener("pointerdown", (e) => { e.preventDefault(); touchFire = true; });
     fire.addEventListener("pointerup", () => { touchFire = false; });
     fire.addEventListener("pointercancel", () => { touchFire = false; });
-    // 触屏道具键：边沿进 itemPulse（客机则随 input 包发给房主）
     const ti = $("tc-item");
     if (ti) ti.addEventListener("pointerdown", (e) => { e.preventDefault(); touchItemEdge = true; });
     const tp = $("tc-pause");
