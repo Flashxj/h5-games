@@ -238,6 +238,11 @@ const GamepadInput = (() => {
     // 战斗中 B 作引爆（对齐 FC）；暂停时 B 由 handleGamepad 当返回/继续
     return !!(s && s.connected && s.edges && (s.edges.B || s.edges.Y || s.edges.RT));
   }
+  function itemEdge(i) {
+    const s = slots[i];
+    // 使用携带道具：LB / LT（其余键位已被移动/放弹/引爆占用）
+    return !!(s && s.connected && s.edges && (s.edges.LB || s.edges.LT));
+  }
   function connected(i) {
     const s = slots[i];
     return !!(s && s.connected);
@@ -299,5 +304,5 @@ const GamepadInput = (() => {
     forceChange = true; // 强制下次 poll 触发连接变化
   }
 
-  return { init, poll, direction, move, bombEdge, detonateEdge, connected, slotState, rumble, status, count, injectPads };
+  return { init, poll, direction, move, bombEdge, detonateEdge, itemEdge, connected, slotState, rumble, status, count, injectPads };
 })();

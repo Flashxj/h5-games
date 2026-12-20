@@ -31,15 +31,29 @@ html, body {
 /* ---------- HUD ---------- */
 #hud {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-  align-items: center;
+  flex-direction: column;
+  gap: 8px;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 10px;
-  padding: 8px 14px;
+  padding: 8px 10px;
   font-size: 14px;
 }
+.hud-match {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  align-items: center;
+  justify-content: center;
+}
+.hud-item.hud-total { display: none; }
+#hud.duo .hud-item.hud-total { display: flex; }
+.hud-players {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+#hud.duo .hud-players { grid-template-columns: 1fr 1fr; }
 .hud-item {
   display: flex;
   align-items: baseline;
@@ -54,10 +68,52 @@ html, body {
 }
 .hud-player {
   display: flex;
-  gap: 8px 14px;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 7px 10px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+.hud-player-p1 {
+  border-color: rgba(47, 107, 255, 0.5);
+  background: rgba(47, 107, 255, 0.12);
+}
+.hud-player-p2 {
+  border-color: rgba(255, 138, 61, 0.5);
+  background: rgba(255, 138, 61, 0.12);
+}
+.hud-player.down { opacity: 0.62; }
+.hud-player-head {
+  display: flex;
   align-items: center;
-  padding-left: 14px;
-  border-left: 1px solid var(--line);
+  gap: 8px;
+}
+.hud-role {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+.hud-player-p1 .hud-role { color: #8fb4ff; }
+.hud-player-p2 .hud-role { color: #ffb07a; }
+.hud-state {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 700;
+  color: #d5e8cc;
+}
+.hud-player.down .hud-state { color: var(--danger); }
+.hud-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+}
+.hud-keys {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #b7d0ae;
 }
 .hud-tag {
   background: #2f6bff;
@@ -146,6 +202,31 @@ html, body {
 }
 #overlay p b { color: #fff; }
 #overlay p strong { color: var(--gold); }
+.ov-hints {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 10px;
+  text-align: left;
+}
+.ov-hint {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  line-height: 1.45;
+  font-size: 12.5px;
+}
+.ov-hint b { margin-right: 6px; }
+.ov-hint-p1 {
+  border-color: rgba(47, 107, 255, 0.45);
+  background: rgba(47, 107, 255, 0.12);
+}
+.ov-hint-p1 b { color: #8fb4ff; }
+.ov-hint-p2 {
+  border-color: rgba(255, 138, 61, 0.45);
+  background: rgba(255, 138, 61, 0.12);
+}
+.ov-hint-p2 b { color: #ffb07a; }
+.ov-hint-shared { color: #c8d8c0; }
 .ov-actions {
   display: flex;
   gap: 12px;
@@ -176,6 +257,69 @@ html, body {
   box-shadow: 0 0 0 2px var(--gold), 0 6px 18px rgba(255, 232, 115, 0.28);
   transform: translateY(-1px);
 }
+
+/* ---------- 起始关卡选择（标题 / 结算遮罩） ---------- */
+.ov-level {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 14px;
+  font-size: 14px;
+  color: #c8d8c0;
+}
+.ov-level .lv-label { letter-spacing: 1px; }
+.ov-level b {
+  min-width: 3ch;
+  text-align: center;
+  font-size: 18px;
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+}
+.ov-level button {
+  font: inherit;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  border: 1px solid #4a8a3a;
+  background: linear-gradient(180deg, #3a7a2a, #2a5a1e);
+  color: #fff;
+  cursor: pointer;
+  line-height: 1;
+}
+.ov-level button:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(70, 160, 50, 0.35);
+}
+
+/* ---------- 携带道具栏（HUD + 商店） ---------- */
+.item-bar {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+.hud-item .item-bar { align-self: center; }
+.item-slot {
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: rgba(16, 24, 12, 0.9);
+  overflow: hidden;
+}
+.item-slot img { width: 22px; height: 22px; display: block; }
+.item-slot .txt { font-size: 11px; font-weight: 700; color: var(--green); }
+.item-slot.empty { border-style: dashed; opacity: 0.45; }
+.carry-bar {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  margin: 0 0 6px;
+}
+.carry-bar .cap { font-size: 11px; color: #a8c8a0; margin: 0 2px; }
 
 /* ---------- 关前商店 ---------- */
 #ov-shop {
@@ -389,6 +533,8 @@ html, body {
   font-size: 12.5px;
   color: #8aa882;
 }
+.tip-p1 { color: #8fb4ff; }
+.tip-p2 { color: #ffb07a; }
 
 /* ---------- 触屏 ---------- */
 #touch { display: none; }
@@ -422,9 +568,10 @@ html, body {
 }
 
 @media (max-width: 720px) {
-  #hud { font-size: 12px; gap: 6px 10px; padding: 6px 10px; }
+  #hud { font-size: 12px; gap: 6px; padding: 6px 8px; }
   .hud-item b { font-size: 14px; }
-  .hud-player { border-left: none; padding-left: 0; width: 100%; }
+  #hud.duo .hud-players { grid-template-columns: 1fr; }
+  .hud-keys { font-size: 11px; }
   #tips { font-size: 11px; }
   /* 竖屏也把战场加高，避免扁条；宽度仍吃满 96vw */
   #board-wrap {

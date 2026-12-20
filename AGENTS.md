@@ -28,7 +28,7 @@
 7. **状态机驱动**：`title/menu → playing → paused → over/clear` 之类的显式 `state` + 覆盖层。
 8. **localStorage 持久化必须容错**：try/catch 包装（隐私模式会抛异常），键名带 `.v1` 后缀。
 9. **全中文 UI 与注释**；常量集中配置（`config.js` 或文件顶部常量区），不写魔法数字。
-10. **冒烟测试**：中等以上复杂度的游戏提供 `smoke-test.js`，`node smoke-test.js` 用 `vm` + 无头 DOM/Canvas/WebGL 桩跑全流程，纯逻辑模块（如 `xiangqi/engine.js`）同时兼容 Node `module.exports` 以便测试。
+10. **冒烟测试**：中等以上复杂度的游戏提供 `smoke-test.js`，`node smoke-test.js` ，纯逻辑模块（如 `xiangqi/engine.js`）同时兼容 Node `module.exports` 以便测试。
 
 ## 新游戏建议结构
 

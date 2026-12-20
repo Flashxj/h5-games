@@ -18,8 +18,9 @@ const BASE_RANGE     = 1;     // 初始火力（格）——贴近 FC
 const MAX_RANGE     = 5;
 const MAX_BOMBS     = 8;
 const SPAWN_INVULN   = 2.5;   // 出生无敌时间（秒）
-const START_LIVES    = 3;
+const START_LIVES    = 5;
 const MAX_LIVES      = 6;
+const MAX_LEVEL      = 50;    // 起始关卡选择上限（标题界面 ↑/↓ 选，敌人难度随关卡递进）
 const LEVEL_TIME     = 200;   // 关卡限时（秒）——与 2D 版一致
 const MAX_ENEMIES    = 12;    // 同屏敌人上限（炸门/道具刷怪）
 const PONTAN_COUNT   = 9;     // 时间耗尽后的狂暴怪数量
@@ -67,8 +68,11 @@ const STAR_TIME       = 8;     // 星星无敌时长（秒）
 const GOLD_SCORE      = 300;   // 金币直接加分
 const BOMB_KICK_SPEED = 4.5;   // 被踢炸弹的滑动速度（格/秒）
 
-/* 关前商店：各人用自己的得分购买，开战立刻生效（不卖金币） */
+/* 关前商店：各人用自己的得分购买道具，放入携带道具栏（不卖金币）。
+   购买不立即生效：战斗中按使用键（P1 E / P2 R / 手柄 LB）依次使用，
+   未用完的跨关保留、死亡不丢失、开新局清空 */
 const SHOP_START_SCORE = 600;  // 开局补给，第一关没击杀也能买一件
+const MAX_CARRY_ITEMS = 2;     // 携带道具栏容量：最多买 2 个道具带进战场
 const SHOP_ORDER = ['B', 'F', 'S', 'P', 'C', 'I', 'K', 'W', 'V', 'X', 'R', 'L'];
 const SHOP_PRICES = {
   B: 200, F: 200, S: 200,
@@ -84,18 +88,18 @@ const SHOP_NAMES = {
   V: '防火', X: '穿刺', R: '遥控', L: '生命',
 };
 const SHOP_DESC = {
-  B: '同时可放的炸弹数 +1，上限 8',
-  F: '爆炸火力 +1，上限 5',
-  S: '移动速度提升，有上限',
-  P: '可以穿过已经放下的炸弹',
-  C: '开战时冻结全部敌人 8 秒',
-  I: '开战无敌 8 秒，撞到敌人可将其消灭',
-  K: '走向炸弹可把它踢出去，死亡后失去',
-  W: '可以穿过软砖，死亡后失去',
-  V: '免疫火焰伤害，死亡后失去',
-  X: '火焰贯穿软砖，一线炸到底，死亡后失去',
-  R: '炸弹改为遥控，按引爆键才爆炸',
-  L: '生命 +1，上限 6',
+  B: '使用后同时可放的炸弹数 +1，上限 8',
+  F: '使用后爆炸火力 +1，上限 5',
+  S: '使用后移动速度提升，有上限',
+  P: '使用后可以穿过已经放下的炸弹',
+  C: '使用后冻结全部敌人 8 秒',
+  I: '使用后无敌 8 秒，撞到敌人可将其消灭',
+  K: '使用后走向炸弹可把它踢出去，死亡后失去',
+  W: '使用后可以穿过软砖，死亡后失去',
+  V: '使用后免疫火焰伤害，死亡后失去',
+  X: '使用后火焰贯穿软砖，一线炸到底，死亡后失去',
+  R: '使用后炸弹改为遥控，按引爆键才爆炸',
+  L: '使用后生命 +1，上限 6',
 };
 
 /* 砖下道具池（权重靠重复）：B/F/S 常规强化 · R/W/P/V/C/L 特技 · K/X/I/G 进阶奖励 */
@@ -119,7 +123,8 @@ const PLAYER_HAT_REMOTE = ['#1ec98a', '#ffd23f'];
 const PLAYER_HAT_REMOTE_DARK = ['#0e7a55', '#a8812a'];
 
 /* 敌人种类（参考 FC；speed 单位：格/秒）
-   ballom/onil/dahl/minvo 不穿砖；ovapi/kondoria/pass/pontan 穿软砖；pontan 仅超时狂暴 */
+   ballom/onil/dahl/minvo 不穿砖；ovapi/kondoria/pass/pontan 穿软砖；pontan 仅超时狂暴
+   速度按种类固定：关卡递进不加速，难度靠「种类变多 + 高级怪占比上升 + 数量增加」 */
 const ENEMY = {
   ballom:   { speed: 1.375, score: 100,  chase: 0,    through: false, color: '#e84545', foot: '#8f2222' },
   onil:     { speed: 1.8,   score: 200,  chase: 0.55, through: false, color: '#3a9bff', foot: '#1d5a9a' },
@@ -130,3 +135,18 @@ const ENEMY = {
   pass:     { speed: 2.85,  score: 1200, chase: 0.75, through: true,  color: '#ff7ab8', foot: '#b03d78' },
   pontan:   { speed: 3.5,   score: 1000, chase: 0.7,  through: true,  color: '#ffe873', foot: '#c9a012' },
 };
+
+/* 关卡敌人编成（pickEnemyKind 按权重抽取）：关卡越高解锁种类越多、高级怪占比越高 */
+const ENEMY_UNLOCK_LV = {        // 各种类解锁关卡（pontan 仅超时狂暴，不进池）
+  ballom: 1, onil: 2, dahl: 3, minvo: 4, ovapi: 6, kondoria: 6, pass: 8,
+};
+const ENEMY_WEIGHT = {           // 解锁时的基础抽取权重
+  ballom: 10, onil: 6, dahl: 5, minvo: 4, ovapi: 3, kondoria: 3, pass: 2,
+};
+const ENEMY_WEIGHT_GROWTH = 0.4; // 解锁后每关权重增量：高级怪逐渐成为主力
+const ENEMY_BALLOM_DECAY  = 1;   // Ballom（第 1 关唯一主力）每关权重 -1，逐渐退场
+const ENEMY_WEIGHT_MIN    = 2;   // 权重下限：已解锁种类始终会出场
+
+/* 出生安全（level.js 出生角验证用）：开局角点放火力 1 的炸弹，
+   火焰覆盖角点 + L 形两邻格，逃生格保证 L 形外有安全落脚点 */
+const SPAWN_SAFE_AREA = 4;       // 出生角连通空地下限（L 形 3 格 + 逃生格）

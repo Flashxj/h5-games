@@ -44,6 +44,7 @@ let droppedPowerups = [];
 let chainQueue = [];
 let keys = {};
 let titleIdx = 0;             // 标题/结算遮罩选中项：0 单人 · 1 双人
+let selLevel = 1;             // 标题/结算界面选定的起始关卡（1~MAX_LEVEL）
 let shopSel = [0, 0];         // 各玩家商店选中下标
 let gpSeen = 0;               // 已见手柄数（连接提示去重）
 let gpToastTimer = 0;
@@ -121,8 +122,7 @@ function makePlayer(id, keep) {
     alive: true,
     lives: START_LIVES,
     score: SHOP_START_SCORE,
-    pendingClock: 0,   // 商店买下的时钟，开战才冻结
-    pendingStar: 0,    // 商店买下的星星，开战才无敌
+    items: [],          // 携带道具栏：商店买的道具，战斗中使用（死亡不丢、跨关保留）
     deathT: 0,
     maxBombs: 1,
     range: BASE_RANGE,
@@ -150,6 +150,7 @@ function makePlayer(id, keep) {
     p.pierce = keep.pierce;
     p.lives = keep.lives;
     p.score = keep.score;
+    p.items = (keep.items || []).slice();   // 携带道具跨关保留
   }
   return p;
 }
@@ -187,19 +188,34 @@ function respawnPlayer(p) {
 }
 
 function pickEnemyKind(levelNo) {
-  /* 关卡递进：Pass ≥8、Kondoria/Ovapi ≥6、Minvo ≥4、Dahl ≥3、Onil ≥2，其余 Ballom */
-  if (levelNo >= 8 && Math.random() < 0.14) return 'pass';
-  if (levelNo >= 6 && Math.random() < 0.16) return 'kondoria';
-  if (levelNo >= 6 && Math.random() < 0.2) return 'ovapi';
-  if (levelNo >= 4 && Math.random() < 0.3) return 'minvo';
-  if (levelNo >= 3 && Math.random() < 0.28) return 'dahl';
-  if (levelNo >= 2 && Math.random() < 0.4) return 'onil';
-  return 'ballom';
+  /* 关卡递进 = 敌人种类变多 + 高级怪占比上升（按权重抽取，见 config.js ENEMY_* 常量）。
+     各种类速度固定（ENEMY 表），关卡不再整体加速——难度靠编成与数量，不靠速度膨胀 */
+  let total = 0;
+  const weights = [];
+  const kinds = [];
+  for (const kind in ENEMY_UNLOCK_LV) {
+    const unlock = ENEMY_UNLOCK_LV[kind];
+    if (levelNo < unlock) continue;
+    let w = ENEMY_WEIGHT[kind];
+    w += kind === 'ballom'
+      ? -(levelNo - 1) * ENEMY_BALLOM_DECAY
+      : (levelNo - unlock) * ENEMY_WEIGHT_GROWTH;
+    w = Math.max(ENEMY_WEIGHT_MIN, w);
+    kinds.push(kind);
+    weights.push(w);
+    total += w;
+  }
+  if (!kinds.length) return 'ballom';
+  let r = Math.random() * total;
+  for (let i = 0; i < kinds.length; i++) {
+    r -= weights[i];
+    if (r <= 0) return kinds[i];
+  }
+  return kinds[kinds.length - 1];
 }
 
 function makeEnemy(tx, ty, kind, levelNo) {
   const def = ENEMY[kind] || ENEMY.ballom;
-  const boost = Math.min((levelNo - 1) * 0.1, 0.9);
   return {
     x: tx * TILE,
     y: ty * TILE,
@@ -207,7 +223,7 @@ function makeEnemy(tx, ty, kind, levelNo) {
     next: null,
     dir: Math.floor(Math.random() * 4),
     kind,
-    speed: def.speed + boost,
+    speed: def.speed,   // 速度按种类固定，不随关卡加速（levelNo 仅保留给测试对照）
     chase: def.chase,
     through: def.through,
     score: def.score,
@@ -845,14 +861,12 @@ function enemyTouchPlayer() {
 
 /* ---------------- 道具 ---------------- */
 function applyPowerup(p, type, tx, ty, opt) {
-  const shop = !!(opt && opt.shop);
-  if (!shop) {
-    if (type === 'G') Sfx.pickupGold();
-    else if (type === 'I') Sfx.pickupStar();
-    else if (type === 'L') Sfx.pickupLife();
-    else Sfx.pickup();
-    addScore(p.id, type === 'G' ? GOLD_SCORE : 50);   // 金币本身就是奖励，不叠基础分
-  }
+  const noScore = !!(opt && opt.noScore);   // 使用携带道具：不加拾取分（音效照常）
+  if (type === 'G') Sfx.pickupGold();
+  else if (type === 'I') Sfx.pickupStar();
+  else if (type === 'L') Sfx.pickupLife();
+  else Sfx.pickup();
+  if (!noScore) addScore(p.id, type === 'G' ? GOLD_SCORE : 50);   // 金币本身就是奖励，不叠基础分
   let text;
   if (type === 'B') {
     p.maxBombs = Math.min(p.maxBombs + 1, MAX_BOMBS);
@@ -916,6 +930,19 @@ function checkPickup() {
       }
     }
   }
+}
+
+/* ---------------- 携带道具栏：战斗中使用 ---------------- */
+/** 使用携带栏最前的一件道具（P1 E / P2 R / 手柄 LB / 触屏 🎒），按购买顺序生效 */
+function useCarriedItem(p) {
+  if (!p || !p.alive || game.state !== 'playing') return false;
+  if (!p.items || !p.items.length) return false;
+  const type = p.items.shift();
+  const tx = Math.floor((p.x + TILE / 2) / TILE);
+  const ty = Math.floor((p.y + TILE / 2) / TILE);
+  applyPowerup(p, type, tx, ty, { noScore: true });
+  hudCache = '';
+  return true;
 }
 
 function checkExit() {
@@ -1114,6 +1141,21 @@ function updateBanners() {
 
 /* ---------------- HUD ---------------- */
 let hudCache = '';
+/** 携带道具栏 HTML：2 格槽位，有道具显图标（无 3D 层时退化为文字） */
+function itemBarHtml(p) {
+  let html = '';
+  for (let i = 0; i < MAX_CARRY_ITEMS; i++) {
+    const type = p && p.items ? p.items[i] : null;
+    if (!type) { html += '<span class="item-slot empty"></span>'; continue; }
+    const name = SHOP_NAMES[type] || type;
+    const icon = shopIconURL(type);
+    html += '<span class="item-slot" title="' + name + '">'
+      + (icon ? '<img src="' + icon + '" alt="' + name + '">'
+              : '<span class="txt">' + name + '</span>')
+      + '</span>';
+  }
+  return html;
+}
 function updateHud() {
   const tLeft = Math.max(0, Math.ceil(game.timeLeft));
   const p1 = players[0];
@@ -1133,14 +1175,22 @@ function updateHud() {
   const s = [
     game.score, game.levelNo, tLeft, game.mode, Math.ceil(game.freezeT),
     Bgm.getMuted() ? 1 : 0,
-    p1 ? [p1.score, p1.lives, p1.maxBombs, p1.range, spec(p1)].join(',') : '',
-    p2 ? [p2.score, p2.lives, p2.maxBombs, p2.range, spec(p2)].join(',') : '',
+    p1 ? [p1.score, p1.lives, p1.maxBombs, p1.range, Math.round(p1.speed * 100), spec(p1), (p1.items || []).join(''), p1.alive ? 1 : 0].join(',') : '',
+    p2 ? [p2.score, p2.lives, p2.maxBombs, p2.range, Math.round(p2.speed * 100), spec(p2), (p2.items || []).join(''), p2.alive ? 1 : 0].join(',') : '',
   ].join('|');
   if (s === hudCache) return;
   hudCache = s;
 
+  const hudEl = $('hud');
+  if (hudEl) hudEl.classList.toggle('duo', game.mode === '2p');
+  const p1Keys = $('p1-keys');
+  if (p1Keys) {
+    p1Keys.textContent = game.mode === '2p'
+      ? '方向键移动 · 空格/J 放弹 · K 引爆 · E 用道具'
+      : '方向键 / WASD · 空格/J 放弹 · K 引爆 · E 用道具';
+  }
   $('score').textContent = game.mode === '2p' && p1 && p2
-    ? (p1.score + ' / ' + p2.score)
+    ? String(p1.score + p2.score)
     : String(p1 ? p1.score : game.score);
   $('level').textContent = game.levelNo;
   const timeEl = $('time');
@@ -1155,22 +1205,37 @@ function updateHud() {
     const livesEl = $(prefix + '-lives');
     const bombsEl = $(prefix + '-bombs');
     const rangeEl = $(prefix + '-range');
+    const speedEl = $(prefix + '-speed');
     const remoteEl = $(prefix + '-remote');
     const scoreEl = $(prefix + '-score');
+    const itemsEl = $(prefix + '-items');
+    const stateEl = $(prefix + '-state');
+    const block = $('hud-' + prefix);
+    if (itemsEl) itemsEl.innerHTML = itemBarHtml(p);
     if (!livesEl) return;
     if (!p) {
       livesEl.textContent = '';
       if (bombsEl) bombsEl.textContent = '';
       if (rangeEl) rangeEl.textContent = '';
+      if (speedEl) speedEl.textContent = '';
       if (remoteEl) remoteEl.textContent = '—';
       if (scoreEl) scoreEl.textContent = '';
+      if (stateEl) stateEl.textContent = '待命';
+      if (block) block.classList.remove('down');
       return;
     }
     if (scoreEl) scoreEl.textContent = p.score;
     livesEl.textContent = '❤'.repeat(Math.max(0, p.lives)) || '—';
     if (bombsEl) bombsEl.textContent = p.maxBombs;
     if (rangeEl) rangeEl.textContent = p.range;
+    if (speedEl) speedEl.textContent = speedLevel(p);   // 移速档位（与商店口径一致）
     if (remoteEl) remoteEl.textContent = spec(p);
+    const down = !p.alive;
+    if (stateEl) {
+      stateEl.textContent = !down ? '作战'
+        : (p.lives > 0 ? '重生中' : '出局');
+    }
+    if (block) block.classList.toggle('down', down);
   };
 
   fillPlayerHud('p1', p1);
@@ -1193,18 +1258,37 @@ function activateTitle() {
   startGame(titleIdx === 1 ? '2p' : '1p');
 }
 
+/* 起始关卡选择（标题/结算界面：↑/↓ 或 W/S、手柄十字键上下、◀ ▶ 按钮） */
+function updateLevelLabel() {
+  const numEl = $('lv-num');
+  if (numEl) numEl.textContent = selLevel;
+}
+function changeLevel(delta) {
+  const v = Math.max(1, Math.min(MAX_LEVEL, selLevel + delta));
+  if (v === selLevel) return;
+  selLevel = v;
+  updateLevelLabel();
+  Sfx.menuSelect();
+}
+
 function showOverlay(kind) {
   hideShop();
   overlay.classList.remove('hidden');
   const dual = ovBtn2;
+  const lvRow = $('ov-level');
+  if (lvRow) lvRow.style.display = kind === 'paused' ? 'none' : 'flex';
+  updateLevelLabel();
   if (kind === 'title') {
     ovTitle.textContent = '💣 炸弹人 3D';
     ovText.innerHTML =
-      'P1：方向键移动 · 空格/J 放炸弹 · K 引爆<br>' +
-      'P2：WASD 移动 · F 放炸弹 · G 引爆<br>' +
-      '手柄：十字键/摇杆移动 · A 放炸弹 · B 引爆 · Start 暂停<br>' +
+      '<div class="ov-hints">' +
+        '<div class="ov-hint ov-hint-p1"><b>P1</b>方向键移动 · 空格/J 放炸弹 · K 引爆 · <strong>E</strong> 用道具<br>单人时 WASD 也可</div>' +
+        '<div class="ov-hint ov-hint-p2"><b>P2</b>WASD 移动 · F 放炸弹 · G 引爆 · <strong>R</strong> 用道具</div>' +
+        '<div class="ov-hint ov-hint-shared">手柄：十字键/摇杆移动 · A 放炸弹 · B 引爆 · LB 用道具 · Start 暂停</div>' +
+      '</div>' +
       '道具：B炸弹 F火力 S移速 R遥控 W穿墙 P穿弹 V防火 C时钟 L生命<br>' +
       '奖励：K拳套(踢弹) X穿刺弹 ★无敌星 G金币<br>' +
+      '<strong>↑/↓ 选择起始关卡</strong> · 商店最多带 ' + MAX_CARRY_ITEMS + ' 件道具，战斗中再用<br>' +
       '每关开战前用自己的得分补给 · 消灭全部敌人后踩<strong>出口门</strong>过关 · <strong>M</strong> 静音';
     ovBtn.textContent = '单人游戏';
     if (dual) {
@@ -1219,7 +1303,8 @@ function showOverlay(kind) {
     ovText.innerHTML = '最终得分 <b>' + game.score + '</b>'
       + (game.mode === '2p' && players[0] && players[1]
         ? '（P1 ' + players[0].score + ' · P2 ' + players[1].score + '）' : '')
-      + '<br>到达关卡 ' + game.levelNo;
+      + '<br>到达关卡 ' + game.levelNo
+      + '<br>↑/↓ 可重选起始关卡';
     ovBtn.textContent = '再来一局';
     if (dual) {
       dual.style.display = '';
@@ -1257,14 +1342,13 @@ function speedLevel(p) {
 
 function shopOwned(p, type) {
   if (!p) return false;
+  if (p.items && p.items.indexOf(type) >= 0) return true;   // 已携带同款
   if (type === 'R') return !!p.remote;
   if (type === 'W') return !!p.wallPass;
   if (type === 'P') return !!p.bombPass;
   if (type === 'V') return !!p.flamePass;
   if (type === 'K') return !!p.kick;
   if (type === 'X') return !!p.pierce;
-  if (type === 'C') return !!p.pendingClock;
-  if (type === 'I') return !!p.pendingStar;
   return false;
 }
 
@@ -1286,13 +1370,11 @@ function shopLoadoutText(p) {
   if (p.flamePass) owned.push('防火');
   if (p.kick) owned.push('拳套');
   if (p.pierce) owned.push('穿刺');
-  if (p.pendingClock) owned.push('时钟(开战)');
-  if (p.pendingStar) owned.push('星星(开战)');
   return '炸弹 ' + p.maxBombs + '/' + MAX_BOMBS
     + ' · 火力 ' + p.range + '/' + MAX_RANGE
     + ' · 移速 ' + speedLevel(p)
     + ' · 生命 ' + p.lives
-    + '<br>已有 ' + (owned.length ? owned.join(' ') : '无');
+    + (owned.length ? '<br>已有 ' + owned.join(' ') : '');
 }
 
 function shopDescText(type) {
@@ -1301,6 +1383,8 @@ function shopDescText(type) {
 
 function shopCanBuy(p, type) {
   if (!p || !type) return false;
+  if (!p.items || p.items.length >= MAX_CARRY_ITEMS) return false;   // 携带栏已满
+  if (p.items.indexOf(type) >= 0) return false;                      // 不重复携带同款
   const price = SHOP_PRICES[type] || 0;
   if (price <= 0 || (p.score || 0) < price) return false;
   if (type === 'B') return p.maxBombs < MAX_BOMBS;
@@ -1313,9 +1397,7 @@ function shopCanBuy(p, type) {
   if (type === 'V') return !p.flamePass;
   if (type === 'K') return !p.kick;
   if (type === 'X') return !p.pierce;
-  if (type === 'C') return !p.pendingClock;
-  if (type === 'I') return !p.pendingStar;
-  return false;
+  return true;   // C 时钟 / I 星星：无满级限制，仅受携带栏容量与重复约束
 }
 
 function shopIconURL(type) {
@@ -1329,9 +1411,7 @@ function buyShopItem(playerIdx, type) {
   if (!shopCanBuy(p, type)) return false;
   p.score -= SHOP_PRICES[type];
   syncScore();
-  if (type === 'C') p.pendingClock = 1;
-  else if (type === 'I') p.pendingStar = 1;
-  else applyPowerup(p, type, p.spawnTx, p.spawnTy, { shop: true });
+  p.items.push(type);   // 放入携带道具栏（最多 MAX_CARRY_ITEMS 件，战斗中手动使用）
   Sfx.shopBuy();
   refreshShopUi();
   hudCache = '';
@@ -1377,6 +1457,24 @@ function buildShopPanel(playerIdx) {
     + '<span>得分 <b>' + (p ? p.score : 0) + '</b></span>'
     + '<div class="shop-loadout">' + shopLoadoutText(p) + '</div>';
   panel.appendChild(head);
+
+  /* 携带道具栏：买下的道具显示在这里，开战后用使用键生效 */
+  const carry = document.createElement('div');
+  carry.className = 'carry-bar';
+  let carryHtml = '<span class="cap">携带</span>';
+  for (let i = 0; i < MAX_CARRY_ITEMS; i++) {
+    const type = p ? p.items[i] : null;
+    if (!type) { carryHtml += '<span class="item-slot empty"></span>'; continue; }
+    const name = SHOP_NAMES[type] || type;
+    const icon = shopIconURL(type);
+    carryHtml += '<span class="item-slot" title="' + name + '">'
+      + (icon ? '<img src="' + icon + '" alt="' + name + '">' : '<span class="txt">' + name + '</span>')
+      + '</span>';
+  }
+  carryHtml += '<span class="cap">' + (p ? p.items.length : 0) + '/' + MAX_CARRY_ITEMS + '</span>';
+  carry.innerHTML = carryHtml;
+  panel.appendChild(carry);
+
   const sel = shopSel[playerIdx] || 0;
   const desc = document.createElement('div');
   desc.className = 'shop-desc';
@@ -1424,8 +1522,8 @@ function refreshShopUi() {
   const hint = $('shop-hint');
   if (hint) {
     hint.textContent = game.mode === '2p'
-      ? 'P1 方向键/空格购买 · P2 WASD/F 购买 · 回车开战'
-      : '方向键或 WASD 选择 · 空格购买 · 回车开战';
+      ? 'P1 方向键/空格购买 · P2 WASD/F 购买 · 回车开战 · 最多带 ' + MAX_CARRY_ITEMS + ' 件（战斗中 E/R 使用）'
+      : '方向键或 WASD 选择 · 空格购买 · 回车开战 · 最多带 ' + MAX_CARRY_ITEMS + ' 件（战斗中 E 使用）';
   }
 }
 
@@ -1443,17 +1541,6 @@ function openShop() {
 
 function confirmShop() {
   if (game.state !== 'shop') return;
-  for (const p of players) {
-    if (p.pendingClock) {
-      game.freezeT = Math.max(game.freezeT, CLOCK_TIME);
-      p.pendingClock = 0;
-      Sfx.freeze();
-    }
-    if (p.pendingStar) {
-      p.starT = Math.max(p.starT || 0, STAR_TIME);
-      p.pendingStar = 0;
-    }
-  }
   hideShop();
   game.state = 'playing';
   Bgm.play('play');
@@ -1465,7 +1552,7 @@ function startGame(mode) {
   Sfx.start();
   game.mode = mode === '2p' ? '2p' : '1p';
   game.score = 0;
-  game.levelNo = 1;
+  game.levelNo = selLevel;   // 从选定的起始关卡开始
   loadLevel(true);
   hideOverlay();
   openShop();
@@ -1496,6 +1583,11 @@ function playerForBombKey(k) {
 function playerForDetonateKey(k) {
   if (k === 'k') return players[0];
   if (k === 'g') return players[1];
+  return null;
+}
+function playerForItemKey(k) {
+  if (k === 'e') return players[0];
+  if (k === 'r') return game.mode === '2p' ? players[1] : null;   // 单人时 R 不属于 P1
   return null;
 }
 
@@ -1553,17 +1645,16 @@ function onKeyDown(e) {
     }
     const deton = playerForDetonateKey(k);
     if (deton) detonateRemote(deton);
+    const itemUser = playerForItemKey(k);
+    if (itemUser && itemUser.alive) useCarriedItem(itemUser);
   }
 
   if (game.state === 'title' || game.state === 'over') {
-    if (k === 'arrowleft' || k === 'arrowup' || k === 'a' || k === 'w') {
-      titleSelect(0);
-      Sfx.menuSelect();
-    }
-    if (k === 'arrowright' || k === 'arrowdown' || k === 'd' || k === 's') {
-      titleSelect(1);
-      Sfx.menuSelect();
-    }
+    /* ←/→（A/D）选模式 · ↑/↓（W/S）调起始关卡 */
+    if (k === 'arrowleft' || k === 'a') { titleSelect(0); Sfx.menuSelect(); }
+    if (k === 'arrowright' || k === 'd') { titleSelect(1); Sfx.menuSelect(); }
+    if (k === 'arrowup' || k === 'w') changeLevel(-1);
+    if (k === 'arrowdown' || k === 's') changeLevel(1);
     if (k === 'enter') activateTitle();
   } else if (k === 'enter' && game.state === 'paused') {
     togglePause();
@@ -1598,6 +1689,7 @@ function samplePadActions() {
     if (!p || !p.alive) continue;
     if (GamepadInput.bombEdge(gp)) tryBombAction(p);
     else if (GamepadInput.detonateEdge(gp)) detonateRemote(p);
+    else if (GamepadInput.itemEdge(gp)) useCarriedItem(p);
   }
 }
 
@@ -1630,8 +1722,11 @@ function handleGamepad(ev) {
     return;
   }
   if (game.state === "title" || game.state === "over") {
-    if (ev.left || ev.up) { titleSelect(0); Sfx.menuSelect(); }
-    if (ev.right || ev.down) { titleSelect(1); Sfx.menuSelect(); }
+    /* ←/→ 选模式 · ↑/↓ 调起始关卡 */
+    if (ev.left) { titleSelect(0); Sfx.menuSelect(); }
+    if (ev.right) { titleSelect(1); Sfx.menuSelect(); }
+    if (ev.up) changeLevel(-1);
+    if (ev.down) changeLevel(1);
     if (ev.confirm) activateTitle();
     return;
   }
@@ -1699,6 +1794,12 @@ function bindEvents() {
     if (game.state === 'title' || game.state === 'over') titleSelect(1);
   });
 
+  /* 起始关卡选择按钮 */
+  const lvPrev = $('lv-prev');
+  const lvNext = $('lv-next');
+  if (lvPrev) lvPrev.addEventListener('click', () => { Sfx.unlock(); changeLevel(-1); });
+  if (lvNext) lvNext.addEventListener('click', () => { Sfx.unlock(); changeLevel(1); });
+
   /* 触屏按钮（仅 P1） */
   document.querySelectorAll('#touch [data-k]').forEach(btn => {
     const k = btn.dataset.k;
@@ -1722,6 +1823,14 @@ function bindEvents() {
     shopGo.addEventListener('click', () => {
       Sfx.unlock();
       confirmShop();
+    });
+  }
+  const tItem = document.getElementById('t-item');
+  if (tItem) {
+    tItem.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      Sfx.unlock();
+      if (game.state === 'playing' && players[0]) useCarriedItem(players[0]);
     });
   }
   const tBomb = document.getElementById('t-bomb');
@@ -1810,12 +1919,15 @@ const Game = {
     get powerups() { return droppedPowerups; },
     get keys() { return keys; },
     get titleIdx() { return titleIdx; },
+    get selLevel() { return selLevel; },
     get gamepads() { return typeof GamepadInput !== "undefined" ? GamepadInput.status() : { count: 0 }; },
     placeBomb,
     detonateRemote,
     tryBombAction,
     killPlayer,
     applyPowerup,
+    useCarriedItem,
+    changeLevel,
     pickEnemyKind,
     update,
     updateClear,

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-  <meta name="description" content="炸弹人 3D · Three.js 立体重制：单人 / 双人合作、双手柄、遥控炸弹、穿墙穿弹防火、时钟冻结、拳套踢弹、穿刺弹、无敌星星、8 种敌人、出口门过关">
+  <meta name="description" content="炸弹人 3D · Three.js 立体重制：单人 / 双人合作、双手柄、起始关卡选择、携带道具栏（最多 2 件）、遥控炸弹、穿墙穿弹防火、时钟冻结、拳套踢弹、穿刺弹、无敌星星、8 种敌人、出口门过关">
   <meta name="theme-color" content="#10160e">
   <title>炸弹人 3D · BOMBER STEREO</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='18' fill='%230a0f0a'/%3E%3Ccircle cx='50' cy='56' r='26' fill='%232b2b33'/%3E%3Ccircle cx='42' cy='48' r='8' fill='rgba(255,255,255,0.5)'/%3E%3Cpath d='M50 30 Q56 20 66 24' stroke='%237a5230' stroke-width='5' fill='none'/%3E%3Ccircle cx='68' cy='24' r='6' fill='%23ffb02e'/%3E%3C/svg%3E">
@@ -12,25 +12,47 @@
 <body>
   <div id="wrap">
     <div id="hud">
-      <div class="hud-item">得分<b id="score">0</b></div>
-      <div class="hud-item">关卡<b id="level">1</b></div>
-      <div class="hud-item">时间<b id="time">200</b></div>
-      <div class="hud-item">音效<b id="mute">开</b></div>
-      <div class="hud-player" id="hud-p1">
-        <span class="hud-tag">P1</span>
-        <div class="hud-item">得分<b id="p1-score">600</b></div>
-        <div class="hud-item">生命<b id="p1-lives">❤❤❤</b></div>
-        <div class="hud-item">炸弹<b id="p1-bombs">1</b></div>
-        <div class="hud-item">火力<b id="p1-range">1</b></div>
-        <div class="hud-item">特技<b id="p1-remote">—</b></div>
+      <div class="hud-match">
+        <div class="hud-item">关卡<b id="level">1</b></div>
+        <div class="hud-item">时间<b id="time">200</b></div>
+        <div class="hud-item hud-total" id="hud-total">总分<b id="score">0</b></div>
+        <div class="hud-item">音效<b id="mute">开</b></div>
       </div>
-      <div class="hud-player" id="hud-p2" style="display:none">
-        <span class="hud-tag hud-tag-p2">P2</span>
-        <div class="hud-item">得分<b id="p2-score">600</b></div>
-        <div class="hud-item">生命<b id="p2-lives">❤❤❤</b></div>
-        <div class="hud-item">炸弹<b id="p2-bombs">1</b></div>
-        <div class="hud-item">火力<b id="p2-range">1</b></div>
-        <div class="hud-item">特技<b id="p2-remote">—</b></div>
+      <div class="hud-players">
+        <div class="hud-player hud-player-p1" id="hud-p1">
+          <div class="hud-player-head">
+            <span class="hud-tag">P1</span>
+            <span class="hud-role">蓝盔</span>
+            <span class="hud-state" id="p1-state">待命</span>
+          </div>
+          <div class="hud-stats">
+            <div class="hud-item">得分<b id="p1-score">600</b></div>
+            <div class="hud-item">生命<b id="p1-lives">❤❤❤❤❤</b></div>
+            <div class="hud-item">炸弹<b id="p1-bombs">1</b></div>
+            <div class="hud-item">火力<b id="p1-range">1</b></div>
+            <div class="hud-item">移速<b id="p1-speed">1</b></div>
+            <div class="hud-item">特技<b id="p1-remote">—</b></div>
+            <div class="hud-item">道具<span class="item-bar" id="p1-items"></span></div>
+          </div>
+          <p class="hud-keys" id="p1-keys">方向键 / WASD · 空格/J 放弹 · K 引爆 · E 用道具</p>
+        </div>
+        <div class="hud-player hud-player-p2" id="hud-p2" style="display:none">
+          <div class="hud-player-head">
+            <span class="hud-tag hud-tag-p2">P2</span>
+            <span class="hud-role">橙盔</span>
+            <span class="hud-state" id="p2-state">待命</span>
+          </div>
+          <div class="hud-stats">
+            <div class="hud-item">得分<b id="p2-score">600</b></div>
+            <div class="hud-item">生命<b id="p2-lives">❤❤❤❤❤</b></div>
+            <div class="hud-item">炸弹<b id="p2-bombs">1</b></div>
+            <div class="hud-item">火力<b id="p2-range">1</b></div>
+            <div class="hud-item">移速<b id="p2-speed">1</b></div>
+            <div class="hud-item">特技<b id="p2-remote">—</b></div>
+            <div class="hud-item">道具<span class="item-bar" id="p2-items"></span></div>
+          </div>
+          <p class="hud-keys">WASD 移动 · F 放弹 · G 引爆 · R 用道具</p>
+        </div>
       </div>
     </div>
 
@@ -52,6 +74,12 @@
           <div class="panel" id="overlay-panel">
             <h1 id="ov-title">💣 炸弹人 3D</h1>
             <p id="ov-text"></p>
+            <div class="ov-level" id="ov-level">
+              <span class="lv-label">起始关卡</span>
+              <button type="button" id="lv-prev" aria-label="上一关">◀</button>
+              <b id="lv-num">1</b>
+              <button type="button" id="lv-next" aria-label="下一关">▶</button>
+            </div>
             <div class="ov-actions">
               <button id="ov-btn">单人游戏</button>
               <button id="ov-btn-2" class="btn-alt">双人合作</button>
@@ -62,9 +90,10 @@
     </div>
 
     <div id="tips">
-      <span>🛒 每关开战前用自己的得分补给</span>
+      <span>🛒 关前补给 · 最多携带 2 件道具</span>
       <span>🚪 清敌后踩出口门过关</span>
-      <span>P1 空格/J · K　P2 F · G</span>
+      <span class="tip-p1">P1 空格/J 放弹 · K 引爆 · E 道具</span>
+      <span class="tip-p2">P2 F 放弹 · G 引爆 · R 道具</span>
       <span>🥊 K拳套踢弹 X穿刺弹</span>
       <span>⭐ ★无敌 8秒 · G金币 +300</span>
       <span>M 静音</span>
@@ -82,6 +111,7 @@
     </div>
     <div id="tact">
       <button id="t-detonate" aria-label="引爆">💥</button>
+      <button id="t-item" aria-label="使用道具">🎒</button>
       <button id="t-bomb" aria-label="炸弹">💣</button>
     </div>
   </div>
