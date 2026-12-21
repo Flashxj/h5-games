@@ -158,6 +158,12 @@ path-regression 覆盖：水平/垂直走廊炸穿后往返畅通（静止时前
 - **逻辑改 `game.js`/`level.js`/`config.js`，渲染改 `scene.js`/`bombers3d.js`/
   `effects3d.js`/`hud3d.js`**，通过 `Render.*`/`FX.*` 通信，勿在逻辑里直接碰 THREE 对象
 - 砖块变化务必走 `Render.updateTile`（局部更新），避免整层重建
+- **性能约定**：`shadowMap.autoUpdate` 已关——全场只有地形层投影，阴影仅在地形变动时
+  由 `buildTerrain` / `updateTile` 置 `needsUpdate` 补渲染；**给实体/特效开 castShadow 前需同步
+  恢复阴影动态更新**。火焰网格池化复用（`FLAME_POOL_MAX` 上限，闲置隐藏不销毁）。
+  渲染热路径零分配：`Render.drawFlame / drawPowerup` 直传逻辑实体、`draw*Entity` 的 opt、
+  `Level.exit()` / `FX.shakeOffset()` 均返回复用对象（调用方只读）；玩家透明度更新按材质
+  缓存表跳过未变化帧。逻辑热路径禁字符串键（碰撞格用 `ty * COLS + tx` 整数键）
 - 与 `bomber/` 保持玩法同构，改动可对照 2D 版；但**不要**反向修改 `bomber/`
 - 保持 `file://` 直开：Three 用本地 IIFE，不引入 CDN / ES Module / fetch
 - 冒烟测试加载顺序 = index.html 的脚本顺序（跳过 3D 视图层），桩 `Render`/`FX` 必须在

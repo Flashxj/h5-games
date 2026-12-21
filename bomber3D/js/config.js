@@ -62,6 +62,7 @@ const CAM_DIST_MAX    = 72;    // 取景距离上限（防极端竖屏拉太远�
 
 /* 3D 场景外观 */
 const FLOOR_COLOR = 0x7ab05c; // 地板纯色（Lambert 单色材质，不再用草地贴图，层次靠阴影与雾）
+const FLAME_POOL_MAX = 96;    // 火焰网格池上限：闲置火组隐藏复用不销毁，超限回收最久未用的
 
 /* 进阶奖励道具参数 */
 const STAR_TIME       = 8;     // 星星无敌时长（秒）

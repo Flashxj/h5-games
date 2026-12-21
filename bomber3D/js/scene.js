@@ -41,6 +41,9 @@ const Scene3D = (() => {
     renderer.setPixelRatio(qs.pixelRatio);
     renderer.shadowMap.enabled = qs.shadows;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // 性能：全场只有地形层 castShadow（实体/特效/火焰均不投影），
+    // 阴影图内容仅随地形变动 → 关闭每帧重绘，地形变化时置 needsUpdate 跑一遍
+    renderer.shadowMap.autoUpdate = false;
     // 草绿底色（天空穹顶几乎全覆盖，仅作兜底）
     renderer.setClearColor(0x6e8a4e, 1);
 
@@ -403,15 +406,23 @@ const Scene3D = (() => {
         for (let x = 0; x < W; x++)
           setTile(x, y, map[y][x]);
       for (let i = 0; i < layerList.length; i++) layerList[i].instanceMatrix.needsUpdate = true;
+      markShadowDirty();
     }
 
     function updateTile(x, y, t) {
       if (y < 0 || x < 0 || y >= H || x >= W) return;
       setTile(x, y, t);
+      markShadowDirty();
+    }
+
+    /** 地形是唯一投影物：变动后下一帧补一次阴影 pass（shadowMap.autoUpdate 已关） */
+    function markShadowDirty() {
+      renderer.shadowMap.needsUpdate = true;
     }
 
     // ---- 火焰（十字火焰的 3D 呈现：贴地火盘 + 外焰/内焰 + 两侧火舌） ----
-    const flamePool = new Map();   // key → mesh
+    // 池化：熄灭的火组隐藏待复用（连锁爆炸时免频繁建/销 mesh 与克隆材质，消除 GC 抖动）
+    const flamePool = new Map();   // key → mesh（不活跃仅 visible=false）
     const flameDiskGeo = new THREE.CylinderGeometry(0.5, 0.5, 0.04, 20);
     const flamePillarGeo = new THREE.CylinderGeometry(0.2, 0.34, 1.0, 12);
     const flameInnerGeo = new THREE.CylinderGeometry(0.09, 0.16, 1.0, 10);
@@ -433,41 +444,47 @@ const Scene3D = (() => {
       mesh.userData.tongueR.material.dispose();
     }
 
+    function makeFlameMesh() {
+      const mesh = new THREE.Group();
+      const disk = new THREE.Mesh(flameDiskGeo, flameDiskMat.clone());
+      disk.position.y = 0.03;
+      const pillar = new THREE.Mesh(flamePillarGeo, flamePillarMat.clone());
+      pillar.position.y = 0.5;
+      const inner = new THREE.Mesh(flameInnerGeo, flameInnerMat.clone());
+      inner.position.y = 0.48;
+      const ball = new THREE.Mesh(flameBallGeo, flameBallMat.clone());
+      ball.position.y = 0.9;
+      const tongueL = new THREE.Mesh(flameTongueGeo, flameTongueMat.clone());
+      tongueL.position.set(-0.16, 0.42, 0.04);
+      tongueL.rotation.z = 0.45;
+      const tongueR = new THREE.Mesh(flameTongueGeo, flameTongueMat.clone());
+      tongueR.position.set(0.16, 0.42, -0.04);
+      tongueR.rotation.z = -0.45;
+      mesh.add(disk); mesh.add(pillar); mesh.add(inner); mesh.add(ball);
+      mesh.add(tongueL); mesh.add(tongueR);
+      mesh.userData.disk = disk;
+      mesh.userData.pillar = pillar;
+      mesh.userData.inner = inner;
+      mesh.userData.ball = ball;
+      mesh.userData.tongueL = tongueL;
+      mesh.userData.tongueR = tongueR;
+      entityRoot.add(mesh);
+      return mesh;
+    }
+
     function flushFlames() {
       for (const [, mesh] of flamePool) mesh.userData._active = false;
       for (const f of pendingFlames) {
         const key = f.tx + ',' + f.ty;
         let mesh = flamePool.get(key);
         if (!mesh) {
-          mesh = new THREE.Group();
-          const disk = new THREE.Mesh(flameDiskGeo, flameDiskMat.clone());
-          disk.position.y = 0.03;
-          const pillar = new THREE.Mesh(flamePillarGeo, flamePillarMat.clone());
-          pillar.position.y = 0.5;
-          const inner = new THREE.Mesh(flameInnerGeo, flameInnerMat.clone());
-          inner.position.y = 0.48;
-          const ball = new THREE.Mesh(flameBallGeo, flameBallMat.clone());
-          ball.position.y = 0.9;
-          const tongueL = new THREE.Mesh(flameTongueGeo, flameTongueMat.clone());
-          tongueL.position.set(-0.16, 0.42, 0.04);
-          tongueL.rotation.z = 0.45;
-          const tongueR = new THREE.Mesh(flameTongueGeo, flameTongueMat.clone());
-          tongueR.position.set(0.16, 0.42, -0.04);
-          tongueR.rotation.z = -0.45;
-          mesh.add(disk); mesh.add(pillar); mesh.add(inner); mesh.add(ball);
-          mesh.add(tongueL); mesh.add(tongueR);
-          mesh.userData.disk = disk;
-          mesh.userData.pillar = pillar;
-          mesh.userData.inner = inner;
-          mesh.userData.ball = ball;
-          mesh.userData.tongueL = tongueL;
-          mesh.userData.tongueR = tongueR;
-          entityRoot.add(mesh);
+          mesh = makeFlameMesh();
           flamePool.set(key, mesh);
         }
         mesh.userData._active = true;
-        // frac：1 → 0（剩余生命比例）。首 15% 迅速升腾，随后渐弱
-        const a = Math.max(0, Math.min(1, f.frac));
+        if (!mesh.visible) mesh.visible = true;
+        // a：1 → 0（剩余生命比例）。首 15% 迅速升腾，随后渐弱
+        const a = Math.max(0, Math.min(1, f.t / FLAME_TIME));
         const flick = 0.9 + 0.1 * Math.sin(animT * 26 + f.tx * 3.1 + f.ty * 5.7);
         const rise = a > 0.85 ? (a - 0.85) / 0.15 : 1;   // 0→1 升腾系数
         mesh.position.set(f.tx + 0.5, 0, f.ty + 0.5);
@@ -492,7 +509,10 @@ const Scene3D = (() => {
         mesh.userData.tongueR.material.opacity = (0.4 + a * 0.35) * rise;
       }
       for (const [key, mesh] of flamePool) {
-        if (!mesh.userData._active) {
+        if (mesh.userData._active) continue;
+        if (mesh.visible) { mesh.visible = false; continue; }
+        // 连续闲置且超出池上限：回收最久未用的火组，防池无界增长
+        if (flamePool.size > FLAME_POOL_MAX) {
           disposeFlameMesh(mesh);
           flamePool.delete(key);
         }
@@ -500,8 +520,10 @@ const Scene3D = (() => {
     }
 
     function clearFlames() {
-      for (const [, mesh] of flamePool) disposeFlameMesh(mesh);
-      flamePool.clear();
+      for (const [, mesh] of flamePool) {
+        mesh.userData._active = false;
+        mesh.visible = false;
+      }
     }
 
     // ---- 实体（对象池） ----
@@ -529,13 +551,14 @@ const Scene3D = (() => {
     let pendingPowerups = [];
     let pendingFlames = [];
     let pendingExit = null;
+    const exitPending = { tx: 0, ty: 0, ready: false };   // 出口复用对象（免每帧新建）
 
     function beginEntityPass() {
-      pendingPlayers = [];
-      pendingEnemies = [];
-      pendingBombs = [];
-      pendingPowerups = [];
-      pendingFlames = [];
+      pendingPlayers.length = 0;
+      pendingEnemies.length = 0;
+      pendingBombs.length = 0;
+      pendingPowerups.length = 0;
+      pendingFlames.length = 0;
       pendingExit = null;
       playerPool.forEach(m => { m.userData._active = false; });
       enemyPool.forEach(m => { m.userData._active = false; });
@@ -566,10 +589,29 @@ const Scene3D = (() => {
       if (mesh.userData.handL) mesh.userData.handL.position.z = mesh.userData.handLz - step;
       if (mesh.userData.handR) mesh.userData.handR.position.z = mesh.userData.handRz + step;
       if (moving) mesh.position.y = Math.abs(Math.sin(t * 12)) * 0.03;
-      mesh.visible = alpha > 0.02;
-      if (mesh.material) mesh.material.opacity = 1;
-      // 无敌闪烁：直接开关可见
-      mesh.visible = mesh.visible && (alpha >= 0.35);
+      // 无敌闪烁 / 穿墙半透明：直接开关可见
+      mesh.visible = alpha >= 0.35;
+    }
+
+    /** 建 mesh 时一次性收集带材质的子网格，后续透明度更新不再逐帧 traverse */
+    function cacheOpacityMats(mesh) {
+      const mats = [];
+      mesh.traverse(o => {
+        if (o.isMesh && o.material && !Array.isArray(o.material)) mats.push(o.material);
+      });
+      mesh.userData.opacityMats = mats;
+    }
+
+    function setMeshOpacity(mesh, v) {
+      if (mesh.userData._lastAlpha === v) return;   // 值未变直接跳过（免逐材质写属性）
+      mesh.userData._lastAlpha = v;
+      if (!mesh.userData.opacityMats) cacheOpacityMats(mesh);
+      const transparent = v < 1 || !!mesh.userData.transparent;
+      const mats = mesh.userData.opacityMats;
+      for (let i = 0; i < mats.length; i++) {
+        mats[i].transparent = transparent;
+        mats[i].opacity = v;
+      }
     }
 
     /** 敌人瞳孔朝最近存活玩家偏移（局部 XZ，幅度钳制） */
@@ -600,15 +642,6 @@ const Scene3D = (() => {
       pupils[1].position.set(rest[1][0] + lx, rest[1][1], rest[1][2] + lz);
     }
 
-    function setMeshOpacity(mesh, v) {
-      mesh.traverse(o => {
-        if (o.isMesh && o.material) {
-          o.material.transparent = v < 1 || !!mesh.userData.transparent;
-          o.material.opacity = v;
-        }
-      });
-    }
-
     function flushEntities() {
       // 玩家
       for (const ent of pendingPlayers) {
@@ -621,6 +654,7 @@ const Scene3D = (() => {
           mesh.userData.remote = remote;
           entityRoot.add(mesh);
           playerPool.set(key, mesh);
+          cacheOpacityMats(mesh);   // 一次性收集材质列表：后续 setMeshOpacity 不再逐帧 traverse
         }
         mesh.userData._active = true;
         if (!ent.alive) {
@@ -831,7 +865,8 @@ const Scene3D = (() => {
         let lo = CAM_DIST_MIN;
         let hi = CAM_DIST_MAX;
         let fit = null;
-        for (let n = 0; n < 18; n++) {
+        // 12 次二分：精度 ~0.01 格（亚像素），比原 18 次省一半投影测量
+        for (let n = 0; n < 12; n++) {
           const dist = (lo + hi) * 0.5;
           const m = measure(dist, lookZ);
           const inside = m.maxAx <= margin && m.maxY <= margin && m.nearMin >= -bottomLimit;
@@ -890,16 +925,21 @@ const Scene3D = (() => {
         hud.render(camera, FX.getTexts());
       },
       drawExit(tx, ty, revealed, ready) {
-        if (revealed && tx >= 0) pendingExit = { tx, ty, ready };
+        if (revealed && tx >= 0) {
+          exitPending.tx = tx;
+          exitPending.ty = ty;
+          exitPending.ready = ready;
+          pendingExit = exitPending;   // 复用对象，免每帧新建
+        }
       },
-      drawPowerup(type, tx, ty) { pendingPowerups.push({ type, tx, ty }); },
+      drawPowerup(pu) { pendingPowerups.push(pu); },   // 直传逻辑实体（tx/ty/type 同名字段）
       drawPlayerEntity(p) { pendingPlayers.push(p); },
       drawEnemyEntity(e, opt) {
         e._frozen = opt && opt.frozen;
         pendingEnemies.push(e);
       },
       drawBombEntity(b) { pendingBombs.push(b); },
-      drawFlame(tx, ty, frac) { pendingFlames.push({ tx, ty, frac }); },
+      drawFlame(f) { pendingFlames.push(f); },         // 直传逻辑实体，寿命比例由 flushFlames 算
       drawMenuBg(t) {
         beginEntityPass();
         const tt = (t || 0) * 0.1;

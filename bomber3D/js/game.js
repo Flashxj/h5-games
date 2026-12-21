@@ -342,7 +342,7 @@ function tilesOf(x, y) {
   const minTy = Math.floor(hb.y / TILE), maxTy = Math.floor((hb.y + hb.h - 0.01) / TILE);
   for (let ty = minTy; ty <= maxTy; ty++)
     for (let tx = minTx; tx <= maxTx; tx++)
-      set.add(tx + ',' + ty);
+      set.add(ty * COLS + tx);   // 整数键：免每 tick 的字符串拼接（playerSolid 同款键）
   return set;
 }
 
@@ -350,7 +350,7 @@ function playerSolid(tx, ty, ignoreCur, p) {
   const c = Level.cell(tx, ty);
   if (c === CELL.HARD) return true;
   if (c === CELL.BRICK && !(p && p.wallPass)) return true;
-  if (ignoreCur && ignoreCur.has(tx + ',' + ty)) return false;
+  if (ignoreCur && ignoreCur.has(ty * COLS + tx)) return false;
   if (bombs.some(b => b.tx === tx && b.ty === ty) && !(p && p.bombPass)) return true;
   return false;
 }
@@ -368,11 +368,12 @@ function blocked(x, y, ignoreCur, p) {
 /** 主轴被挡时，沿副轴滑向最近可通行对齐格 */
 function slideInto(p, axis, dir, sp, cur) {
   if (axis === 'x') {
-    const targets = new Set([
+    // 平铺数组代替 Set：候选仅 3 个且常重合，重复项会被 dist >= bestDist 跳过
+    const targets = [
       Math.floor(p.y / TILE) * TILE,
       Math.ceil(p.y / TILE) * TILE,
       Math.round(p.y / TILE) * TILE,
-    ]);
+    ];
     let best = null, bestDist = Infinity;
     for (const ty of targets) {
       const dist = Math.abs(ty - p.y);
@@ -386,11 +387,11 @@ function slideInto(p, axis, dir, sp, cur) {
     if (!blocked(p.x + dir * sp, p.y, cur, p)) p.x += dir * sp;
     return true;
   }
-  const targets = new Set([
+  const targets = [
     Math.floor(p.x / TILE) * TILE,
     Math.ceil(p.x / TILE) * TILE,
     Math.round(p.x / TILE) * TILE,
-  ]);
+  ];
   let best = null, bestDist = Infinity;
   for (const tx of targets) {
     const dist = Math.abs(tx - p.x);
@@ -729,13 +730,19 @@ function explode(b) {
 
 function flameDamage() {
   if (!flames.length) return;
-  const hurt = hb => flames.some(f =>
-    rectsOverlap(hb, { x: f.tx * TILE, y: f.ty * TILE, w: TILE, h: TILE }));
+  /* 火焰判定内联（矩形恒为 1×1 格）：免每火焰×每实体的临时对象与闭包分配 */
+  const hitAny = hb => {
+    for (let i = 0; i < flames.length; i++) {
+      const f = flames[i];
+      if (hb.x < f.tx + TILE && hb.x + hb.w > f.tx && hb.y < f.ty + TILE && hb.y + hb.h > f.ty) return true;
+    }
+    return false;
+  };
   for (const p of players) {
-    if (p.alive && p.invuln <= 0 && p.starT <= 0 && !p.flamePass && hurt(hitbox(p.x, p.y))) killPlayer(p);
+    if (p.alive && p.invuln <= 0 && p.starT <= 0 && !p.flamePass && hitAny(hitbox(p.x, p.y))) killPlayer(p);
   }
   for (const e of enemies) {
-    if (!e.alive || !hurt(hitbox(e.x, e.y))) continue;
+    if (!e.alive || !hitAny(hitbox(e.x, e.y))) continue;
     const tx = tileOfPos(e.x), ty = tileOfPos(e.y);
     killEnemy(e, flameOwnerAt(tx, ty));
   }
@@ -1075,7 +1082,11 @@ function updateClear(dt) {
   }
 }
 
-/* ================= 渲染（调用 3D 层） ================= */
+/* ================= 渲染（调用 3D 层） =================
+   热路径零分配：偏移 / opt / 火焰与道具直接传实体（复用对象，渲染层只读） */
+const RENDER_ZERO_OFF = { x: 0, y: 0 };
+const RENDER_OPT_LIVE = { frozen: false };
+const RENDER_OPT_FROZEN = { frozen: true };
 function render() {
   const t = game.time;
   if (game.state === 'title' || game.state === 'over') {
@@ -1085,27 +1096,28 @@ function render() {
   }
   // paused：战场静止渲染（不转相机）；clear 沿用战斗视角 + 过关横幅
   const off = (game.state === 'paused' || game.state === 'shop')
-    ? { x: 0, y: 0 }
-    : (FX.shakeOffset ? FX.shakeOffset() : { x: 0, y: 0 });
+    ? RENDER_ZERO_OFF
+    : (FX.shakeOffset ? FX.shakeOffset() : RENDER_ZERO_OFF);
   if (Render.beginFrame) Render.beginFrame(off);
 
   const ex = Level.exit();
   if (Render.drawExit) Render.drawExit(ex.tx, ex.ty, ex.revealed, allEnemiesDead(), t);
 
   if (Render.drawPowerup) {
-    for (const d of droppedPowerups) Render.drawPowerup(d.type, d.tx, d.ty, t);
+    for (const d of droppedPowerups) Render.drawPowerup(d);
   }
+  const opt = game.freezeT > 0 ? RENDER_OPT_FROZEN : RENDER_OPT_LIVE;
   if (Render.drawEnemyEntity) {
-    for (const e of enemies) Render.drawEnemyEntity(e, { frozen: game.freezeT > 0 }, t);
+    for (const e of enemies) Render.drawEnemyEntity(e, opt, t);
   }
   if (Render.drawBombEntity) {
     for (const b of bombs) Render.drawBombEntity(b, t);
   }
   if (Render.drawFlame) {
-    for (const f of flames) Render.drawFlame(f.tx, f.ty, f.t / FLAME_TIME, t);
+    for (const f of flames) Render.drawFlame(f);
   }
   if (Render.drawPlayerEntity) {
-    for (const p of players) Render.drawPlayerEntity(p, { frozen: game.freezeT > 0 }, t);
+    for (const p of players) Render.drawPlayerEntity(p, opt, t);
   }
 
   if (Render.endFrame) Render.endFrame(t);
@@ -1114,6 +1126,7 @@ function render() {
 
 /* ---------------- 结算横幅 / 冻结遮罩（DOM） ---------------- */
 let bannerCache = '';
+let freezeTextCache = '';
 function updateBanners() {
   if (banner) {
     if (game.state === 'clear') {
@@ -1134,7 +1147,13 @@ function updateBanners() {
     const on = game.freezeT > 0 && game.state === 'playing';
     freezeFx.classList.toggle('hidden', !on);
     if (on) {
-      freezeFx.textContent = '冻结 ' + Math.ceil(game.freezeT) + 's';
+      const s = '冻结 ' + Math.ceil(game.freezeT) + 's';
+      if (s !== freezeTextCache) {   // 秒数不变时不重写 DOM
+        freezeTextCache = s;
+        freezeFx.textContent = s;
+      }
+    } else if (freezeTextCache) {
+      freezeTextCache = '';
     }
   }
 }

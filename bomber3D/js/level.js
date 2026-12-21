@@ -6,6 +6,13 @@ const Level = (() => {
   let powerups;  // 藏在砖块里的道具：B/F/S/R/W/P/V/C/L | null
   let exitX = -1, exitY = -1;
   let exitRevealed = false;
+  /* 出口稳定对象：渲染层每帧读取，字段原地更新而非新建（免每帧分配） */
+  const exitObj = { tx: -1, ty: -1, revealed: false };
+  function syncExit() {
+    exitObj.tx = exitX;
+    exitObj.ty = exitY;
+    exitObj.revealed = exitRevealed;
+  }
 
   function build() {
     map = [];
@@ -69,6 +76,7 @@ const Level = (() => {
 
     // 出生安全验证（详见 ensureSafeSpawns）：在道具分配前执行，被拆砖必无道具
     ensureSafeSpawns();
+    syncExit();
 
     const bricks = listBricks();
     // 每关 3~4 个道具（比 2D 版地图略大，适当加密）；出口已在空地上，不会叠道具
@@ -144,7 +152,10 @@ const Level = (() => {
     isBrick(tx, ty) { return this.cell(tx, ty) === CELL.BRICK; },
     removeBrick(tx, ty) {
       map[ty][tx] = CELL.FLOOR;
-      if (tx === exitX && ty === exitY) exitRevealed = true;
+      if (tx === exitX && ty === exitY) {
+        exitRevealed = true;
+        syncExit();
+      }
     },
     setBrick(tx, ty) {
       if (tx <= 0 || ty <= 0 || tx >= COLS - 1 || ty >= ROWS - 1) return;
@@ -159,13 +170,14 @@ const Level = (() => {
     peekPickup(tx, ty) {
       return powerups[ty] && powerups[ty][tx];
     },
-    exit() { return { tx: exitX, ty: exitY, revealed: exitRevealed }; },
-    revealExit() { exitRevealed = true; },
+    exit() { return exitObj; },
+    revealExit() { exitRevealed = true; syncExit(); },
     isExit(tx, ty) { return tx === exitX && ty === exitY; },
     /** 测试用：强制指定出口 */
     setExit(tx, ty, revealed) {
       exitX = tx; exitY = ty;
       exitRevealed = !!revealed;
+      syncExit();
     },
   };
 })();

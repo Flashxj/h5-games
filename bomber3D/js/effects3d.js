@@ -205,7 +205,9 @@ const Effects3D = (() => {
       shakeT = shakeDur;
     }
 
-    function shakeOffset() { return { x: ox, y: oy }; }
+    /* 返回共享对象（调用方当帧只读），避免每帧新建 {x,y} */
+    const _shakeOff = { x: 0, y: 0 };
+    function shakeOffset() { _shakeOff.x = ox; _shakeOff.y = oy; return _shakeOff; }
 
     function update() {
       if (shakeT > 0) {
