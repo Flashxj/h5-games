@@ -18,6 +18,8 @@ const BASE_RANGE     = 1;     // 初始火力（格）——贴近 FC
 const MAX_RANGE     = 5;
 const MAX_BOMBS     = 8;
 const SPAWN_INVULN   = 2.5;   // 出生无敌时间（秒）
+const PLAYER_MAX_HP  = 3;     // 每条生命的血量：扣完 3 格才掉 1 命
+const HIT_INVULN     = 1.2;   // 受击后短暂无敌（秒）：一次爆炸/一次接触只扣 1 格血
 const START_LIVES    = 5;
 const MAX_LIVES      = 6;
 const MAX_LEVEL      = 50;    // 起始关卡选择上限（标题界面 ↑/↓ 选，敌人难度随关卡递进）
@@ -68,15 +70,17 @@ const FLAME_POOL_MAX = 96;    // 火焰网格池上限：闲置火组隐藏复�
 const STAR_TIME       = 8;     // 星星无敌时长（秒）
 const GOLD_SCORE      = 300;   // 金币直接加分
 const BOMB_KICK_SPEED = 4.5;   // 被踢炸弹的滑动速度（格/秒）
+const HP_BAR_Y        = 1.08;  // 玩家头顶血条挂点高度（天线约 0.85）
 
 /* 关前商店：各人用自己的得分购买道具，放入携带道具栏（不卖金币）。
    购买不立即生效：战斗中按使用键（P1 E / P2 R / 手柄 LB）依次使用，
    未用完的跨关保留、死亡不丢失、开新局清空 */
 const SHOP_START_SCORE = 600;  // 开局补给，第一关没击杀也能买一件
 const MAX_CARRY_ITEMS = 2;     // 携带道具栏容量：最多买 2 个道具带进战场
-const SHOP_ORDER = ['B', 'F', 'S', 'P', 'C', 'I', 'K', 'W', 'V', 'X', 'R', 'L'];
+const SHOP_ORDER = ['B', 'F', 'S', 'P', 'C', 'I', 'K', 'W', 'V', 'X', 'R', 'H', 'L'];
 const SHOP_PRICES = {
   B: 200, F: 200, S: 200,
+  H: 300,
   P: 350,
   C: 400, I: 400,
   K: 500, W: 500, V: 500,
@@ -86,7 +90,7 @@ const SHOP_PRICES = {
 const SHOP_NAMES = {
   B: '炸弹', F: '火力', S: '移速', P: '穿弹',
   C: '时钟', I: '星星', K: '拳套', W: '穿墙',
-  V: '防火', X: '穿刺', R: '遥控', L: '生命',
+  V: '防火', X: '穿刺', R: '遥控', H: '血包', L: '生命',
 };
 const SHOP_DESC = {
   B: '使用后同时可放的炸弹数 +1，上限 8',
@@ -100,6 +104,7 @@ const SHOP_DESC = {
   V: '使用后免疫火焰伤害，死亡后失去',
   X: '使用后火焰贯穿软砖，一线炸到底，死亡后失去',
   R: '使用后炸弹改为遥控，按引爆键才爆炸',
+  H: '使用后血量回满 3 格',
   L: '使用后生命 +1，上限 6',
 };
 
@@ -107,6 +112,7 @@ const SHOP_DESC = {
 const POWERUP_POOL = [
   'B', 'B', 'B', 'F', 'F', 'F', 'S', 'S',
   'R', 'W', 'P', 'V', 'C', 'L',
+  'H', 'H',       // 血包：血量回满
   'K', 'K',       // 拳套：走向炸弹把它踢走
   'X',            // 穿刺弹：火焰贯穿软砖
   'I',            // 无敌星星：短时无敌 + 撞敌即灭

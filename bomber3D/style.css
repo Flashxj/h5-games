@@ -109,6 +109,20 @@ html, body {
   gap: 6px 12px;
   align-items: center;
 }
+.mini-hp {
+  width: 72px;
+  height: 6px;
+  background: rgba(0, 0, 0, 0.45);
+  border-radius: 3px;
+  overflow: hidden;
+  align-self: center;
+}
+.mini-hp-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #c9a020, #ffe08a);
+}
+.mini-hp-fill.p2 { background: linear-gradient(90deg, #c45a20, #ffb07a); }
 .hud-keys {
   margin: 0;
   font-size: 12px;
@@ -513,8 +527,27 @@ html, body {
 }
 #freeze-fx.hidden { display: none; }
 
-/* ---------- 3D 浮字 ---------- */
+/* ---------- 3D 浮字 / 头顶血条 ---------- */
 .hud3d-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 4; }
+.hp-bar {
+  width: 42px;
+  height: 5px;
+  background: rgba(0, 0, 0, 0.65);
+  border: 1px solid rgba(255, 210, 63, 0.55);
+  border-radius: 3px;
+  overflow: hidden;
+  transform: translateY(-4px);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+.hp-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #c9a020, #ffe08a);
+  transition: width 0.12s linear;
+}
+.hp-fill.low {
+  background: linear-gradient(90deg, #ff2020, #ff8080);
+}
 .fx-float {
   position: absolute;
   transform: translate(-50%, -100%);

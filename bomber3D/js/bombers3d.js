@@ -496,6 +496,15 @@ const Bombers3D = (() => {
       c.textAlign = 'center'; c.textBaseline = 'middle';
       c.fillText('G', s / 2, s * 0.53);
     },
+    H: (c, s) => {
+      c.fillStyle = '#f4f7fb';
+      roundRectOn(c, s * 0.24, s * 0.28, s * 0.52, s * 0.46, s * 0.08); c.fill();
+      c.strokeStyle = '#c23a4a'; c.lineWidth = s * 0.045;
+      roundRectOn(c, s * 0.24, s * 0.28, s * 0.52, s * 0.46, s * 0.08); c.stroke();
+      c.fillStyle = '#e84555';
+      c.fillRect(s * 0.44, s * 0.36, s * 0.12, s * 0.30);
+      c.fillRect(s * 0.35, s * 0.45, s * 0.30, s * 0.12);
+    },
   };
 
   function roundRectOn(c, x, y, w, h, r) {

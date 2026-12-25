@@ -1,6 +1,6 @@
 'use strict';
 
-/* ================= 3D 浮字 / 提示（世界坐标投影到 DOM，兼容 file://） ================= */
+/* ================= 3D 浮字 / 头顶血条（世界坐标投影到 DOM，兼容 file://） ================= */
 const Hud3D = (() => {
   function create(container) {
     const layer = document.createElement('div');
@@ -8,9 +8,27 @@ const Hud3D = (() => {
     layer.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:4;';
     container.appendChild(layer);
 
+    const bars = new Map(); // key -> { root, fill }
     const floatEls = [];
     const _v = new THREE.Vector3();
     let width = 1, height = 1;
+
+    function ensureBar(key) {
+      let rec = bars.get(key);
+      if (rec) return rec;
+      const root = document.createElement('div');
+      root.className = 'hp-bar hp-player';
+      root.style.position = 'absolute';
+      root.style.transform = 'translate(-50%, -100%)';
+      root.style.display = 'none';
+      const fill = document.createElement('div');
+      fill.className = 'hp-fill';
+      root.appendChild(fill);
+      layer.appendChild(root);
+      rec = { root, fill, worldY: HP_BAR_Y, mesh: null, shown: false, pct: -1, low: null };
+      bars.set(key, rec);
+      return rec;
+    }
 
     function project(x, y, z, camera) {
       _v.set(x, y, z);
@@ -20,6 +38,42 @@ const Hud3D = (() => {
         left: (_v.x * 0.5 + 0.5) * width,
         top: (-_v.y * 0.5 + 0.5) * height,
       };
+    }
+
+    function syncBar(key, mesh, hpFrac, worldY) {
+      if (!mesh || hpFrac === undefined || hpFrac < 0) {
+        hideBar(key);
+        return;
+      }
+      const rec = ensureBar(key);
+      rec.mesh = mesh;
+      rec.worldY = worldY != null ? worldY : HP_BAR_Y;
+      if (!rec.shown) {
+        rec.shown = true;
+        rec.root.style.display = 'block';
+      }
+      const pct = Math.max(0, Math.min(1, hpFrac)) * 100;
+      if (pct !== rec.pct) {
+        rec.pct = pct;
+        rec.fill.style.width = pct + '%';
+        const low = pct <= 35;
+        if (low !== rec.low) {
+          rec.low = low;
+          rec.fill.classList.toggle('low', low);
+        }
+      }
+    }
+
+    function hideBar(key) {
+      const rec = bars.get(key);
+      if (!rec || !rec.shown) return;
+      rec.shown = false;
+      rec.root.style.display = 'none';
+      rec.mesh = null;
+    }
+
+    function clearBars() {
+      for (const key of bars.keys()) hideBar(key);
     }
 
     function syncOverlayList(pool, items, className, place) {
@@ -60,6 +114,19 @@ const Hud3D = (() => {
     }
 
     function render(camera, texts) {
+      for (const rec of bars.values()) {
+        if (!rec.mesh || !rec.shown) continue;
+        const p = project(rec.mesh.position.x, rec.worldY, rec.mesh.position.z, camera);
+        if (!p) {
+          rec.root.style.display = 'none';
+          rec.shown = false;
+          rec.mesh = null;
+          continue;
+        }
+        rec.root.style.left = p.left + 'px';
+        rec.root.style.top = p.top + 'px';
+      }
+
       syncOverlayList(floatEls, texts || [], 'fx-float', (t) => {
         const p = project(t.x, 1.2 + (1 - t.life / t.max) * 0.6, t.y, camera);
         if (!p) return null;
@@ -68,7 +135,7 @@ const Hud3D = (() => {
       });
     }
 
-    return { setSize, render };
+    return { syncBar, hideBar, clearBars, setSize, render };
   }
 
   return { create };

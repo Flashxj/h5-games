@@ -3,7 +3,7 @@
 /* ================= 地图 / 关卡（砖下道具与 2D 版同构；出口门开局生成于空地） ================= */
 const Level = (() => {
   let map;       // map[y][x]
-  let powerups;  // 藏在砖块里的道具：B/F/S/R/W/P/V/C/L | null
+  let powerups;  // 藏在砖块里的道具：B/F/S/R/W/P/V/C/L/H | null
   let exitX = -1, exitY = -1;
   let exitRevealed = false;
   /* 出口稳定对象：渲染层每帧读取，字段原地更新而非新建（免每帧分配） */

@@ -87,6 +87,8 @@ const Sfx = (() => {
     pickupGold() { tone(988, 0.07, 'square', 0.13); tone(1318, 0.1, 'triangle', 0.16, null, 0.07); tone(1568, 0.14, 'square', 0.12, null, 0.16); },
     pickupStar() { tone(784, 0.08, 'square', 0.13); tone(1175, 0.1, 'square', 0.13, null, 0.08); tone(1568, 0.16, 'triangle', 0.14, null, 0.16); },
     pickupLife() { tone(523, 0.1, 'triangle', 0.14); tone(784, 0.12, 'triangle', 0.14, null, 0.09); tone(1046, 0.18, 'sine', 0.12, null, 0.18); },
+    pickupHeal() { tone(659, 0.08, 'sine', 0.13); tone(880, 0.1, 'triangle', 0.12, null, 0.08); tone(1175, 0.14, 'sine', 0.11, null, 0.16); },
+    hurt()   { tone(220, 0.1, 'square', 0.14, 90); },
     die()    { tone(420, 0.55, 'sawtooth', 0.2, 55); },
     kill()   { tone(280, 0.16, 'square', 0.18, 950); },
     clear()  { [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.18, 'square', 0.14, null, i * 0.12)); },

@@ -24,19 +24,21 @@ const levelCode = fs.readFileSync(path.join(__dirname, 'js/level.js'), 'utf8');
 
 {
   const cfg = new Function(
-    configCode + '\nreturn { COLS, ROWS, CELL, FUSE_TIME, FLAME_TIME, BASE_SPEED, MAX_SPEED, SPEED_STEP, BASE_RANGE, MAX_RANGE, MAX_BOMBS, SPAWN_INVULN, START_LIVES, MAX_LIVES, MAX_LEVEL, LEVEL_TIME, MAX_ENEMIES, PONTAN_COUNT, CLOCK_TIME, STAR_TIME, GOLD_SCORE, BOMB_KICK_SPEED, POWERUP_POOL, DX, DY, ENEMY, ENEMY_UNLOCK_LV, ENEMY_WEIGHT, ENEMY_WEIGHT_GROWTH, ENEMY_BALLOM_DECAY, ENEMY_WEIGHT_MIN, SPAWN_SAFE_AREA, TICK_MS, SHOP_START_SCORE, MAX_CARRY_ITEMS, SHOP_ORDER, SHOP_PRICES, SHOP_DESC };'
+    configCode + '\nreturn { COLS, ROWS, CELL, FUSE_TIME, FLAME_TIME, BASE_SPEED, MAX_SPEED, SPEED_STEP, BASE_RANGE, MAX_RANGE, MAX_BOMBS, SPAWN_INVULN, PLAYER_MAX_HP, HIT_INVULN, START_LIVES, MAX_LIVES, MAX_LEVEL, LEVEL_TIME, MAX_ENEMIES, PONTAN_COUNT, CLOCK_TIME, STAR_TIME, GOLD_SCORE, BOMB_KICK_SPEED, POWERUP_POOL, DX, DY, ENEMY, ENEMY_UNLOCK_LV, ENEMY_WEIGHT, ENEMY_WEIGHT_GROWTH, ENEMY_BALLOM_DECAY, ENEMY_WEIGHT_MIN, SPAWN_SAFE_AREA, TICK_MS, SHOP_START_SCORE, MAX_CARRY_ITEMS, SHOP_ORDER, SHOP_PRICES, SHOP_DESC };'
   )();
   check('地图尺寸 21×13（紧凑版）', cfg.COLS === 21 && cfg.ROWS === 13);
   check('固定时间步 = 1000/60', Math.abs(cfg.TICK_MS - 1000 / 60) < 1e-9);
   check('FC 初始火力 = 1', cfg.BASE_RANGE === 1);
   check('初始生命 = 5', cfg.START_LIVES === 5);
+  check('每命血量 = 3', cfg.PLAYER_MAX_HP === 3 && cfg.HIT_INVULN > cfg.FLAME_TIME);
   check('限时 200 秒', cfg.LEVEL_TIME === 200);
   check('同屏敌人上限 12', cfg.MAX_ENEMIES === 12);
-  check('道具池含 13 种',
-    ['B', 'F', 'S', 'R', 'W', 'P', 'V', 'C', 'L', 'K', 'X', 'I', 'G'].every(k => cfg.POWERUP_POOL.includes(k)));
+  check('道具池含 14 种',
+    ['B', 'F', 'S', 'R', 'W', 'P', 'V', 'C', 'L', 'H', 'K', 'X', 'I', 'G'].every(k => cfg.POWERUP_POOL.includes(k)));
   check('进阶道具参数合法', cfg.STAR_TIME > 0 && cfg.GOLD_SCORE > 0 && cfg.BOMB_KICK_SPEED > 0);
-  check('商店售价覆盖可买道具', cfg.SHOP_START_SCORE > 0 && cfg.SHOP_ORDER.length === 12
-    && cfg.SHOP_ORDER.every(k => cfg.SHOP_PRICES[k] > 0) && !cfg.SHOP_ORDER.includes('G'));
+  check('商店售价覆盖可买道具', cfg.SHOP_START_SCORE > 0 && cfg.SHOP_ORDER.length === 13
+    && cfg.SHOP_ORDER.every(k => cfg.SHOP_PRICES[k] > 0) && !cfg.SHOP_ORDER.includes('G')
+    && cfg.SHOP_ORDER.includes('H'));
   check('商店道具都有说明', cfg.SHOP_ORDER.every(k => cfg.SHOP_DESC && cfg.SHOP_DESC[k]));
   check('携带道具栏容量 = 2', cfg.MAX_CARRY_ITEMS === 2);
   check('起始关卡上限合法', cfg.MAX_LEVEL >= 10);
@@ -205,7 +207,7 @@ for (const f of logicFiles) {
 vm.runInContext(`
   Game.init();
   __test = { game, keys, startGame, placeBomb, update, updateClear, render, loadLevel,
-    tryBombAction, detonateRemote, killPlayer, flameDamage, applyPowerup, enemyPassable,
+    tryBombAction, detonateRemote, killPlayer, hurtPlayer, flameDamage, applyPowerup, enemyPassable,
     blocked, tilesOf, makeEnemy, pickEnemyKind,
     useCarriedItem, changeLevel,
     get players(){return players}, get enemies(){return enemies},
@@ -270,8 +272,8 @@ run(`
   enemies.push(makeEnemy(1, 1, 'ballom', 1));
 `);
 frames(3);
-check('敌人接触致死', !T.players[0].alive && T.players[0].lives === 4);
-check('死亡后世界仍 playing', T.game.state === 'playing');
+check('敌人接触扣 1 格血不掉命', T.players[0].alive && T.players[0].hp === 2 && T.players[0].lives === 5);
+check('受伤后世界仍 playing', T.game.state === 'playing');
 
 /* 跑一段时间稳定 */
 T.startGame('1p');
@@ -382,7 +384,7 @@ run(`
   flames.push({ tx: 1, ty: 1, t: 1 });
   flameDamage();
 `);
-check('友伤只杀死 P1', !T.players[0].alive && T.players[1].alive);
+check('友伤只打中 P1', T.players[0].alive && T.players[0].hp === 2 && T.players[1].alive);
 
 /* 双人任一踩门过关 */
 T.startGame('2p');
@@ -470,6 +472,34 @@ check('冻结时敌人不移动', !sandbox.__freezeMoved);
     })()
   `);
   check('生命 +1', lifeOk);
+}
+
+/* ---- 血量：三次扣血掉命 · 血包回满 ---- */
+{
+  T.startGame('1p');
+  T.confirmShop();
+  frames(5);
+  check('开局血量满格', T.players[0].hp === 3 && T.players[0].maxHp === 3);
+  run(`
+    players[0].invuln = 0; players[0].alive = true; players[0].hp = 3; players[0].starT = 0;
+    players[0].flamePass = false;
+    flames.length = 0;
+    flames.push({ tx: Math.floor(players[0].x + 0.5), ty: Math.floor(players[0].y + 0.5), t: 1 });
+    flameDamage();
+    flameDamage();
+  `);
+  check('同一团火只扣 1 格血', T.players[0].alive && T.players[0].hp === 2 && T.players[0].lives === 5);
+  run(`players[0].invuln = 0; flameDamage();`);
+  check('再中一击剩 1 格血', T.players[0].alive && T.players[0].hp === 1);
+  run(`applyPowerup(players[0], 'H', 1, 1);`);
+  check('血包回满血', T.players[0].hp === 3 && T.players[0].alive);
+  run(`
+    players[0].hp = 1; players[0].invuln = 0;
+    flameDamage();
+  `);
+  check('第 3 次扣血掉 1 命', !T.players[0].alive && T.players[0].lives === 4);
+  frames(120);
+  check('重生后血量回满', T.players[0].alive && T.players[0].hp === 3);
 }
 
 /* ---- 进阶奖励道具：拳套 / 穿刺弹 / 星星 / 金币 ---- */
@@ -977,7 +1007,7 @@ check('README.md 存在', fs.readFileSync(path.join(__dirname, 'README.md'), 'ut
   const audio = fs.readFileSync(path.join(__dirname, 'js/audio.js'), 'utf8');
   check('音效含新增方法',
     ['brick', 'detonate', 'freeze', 'pause', 'over', 'respawn', 'frenzy', 'bump', 'fuse',
-      'pickupGold', 'pickupStar', 'pickupLife', 'shopBuy'].every(n => audio.includes(n + '(')));
+      'pickupGold', 'pickupStar', 'pickupLife', 'pickupHeal', 'hurt', 'shopBuy'].every(n => audio.includes(n + '(')));
   const gpSrc = fs.readFileSync(path.join(__dirname, 'js/gamepad.js'), 'utf8');
   check('手柄模块含双手柄与注入接口',
     gpSrc.includes('双手柄') && gpSrc.includes('injectPads') && gpSrc.includes('bombEdge')

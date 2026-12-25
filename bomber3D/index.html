@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-  <meta name="description" content="炸弹人 3D · Three.js 立体重制：单人 / 双人合作、双手柄、起始关卡选择、携带道具栏（最多 2 件）、遥控炸弹、穿墙穿弹防火、时钟冻结、拳套踢弹、穿刺弹、无敌星星、8 种敌人、出口门过关">
+  <meta name="description" content="炸弹人 3D · Three.js 立体重制：单人 / 双人合作、双手柄、起始关卡选择、携带道具栏（最多 2 件）、每命 3 格血量、血包、遥控炸弹、穿墙穿弹防火、时钟冻结、拳套踢弹、穿刺弹、无敌星星、8 种敌人、出口门过关">
   <meta name="theme-color" content="#10160e">
   <title>炸弹人 3D · BOMBER STEREO</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='18' fill='%230a0f0a'/%3E%3Ccircle cx='50' cy='56' r='26' fill='%232b2b33'/%3E%3Ccircle cx='42' cy='48' r='8' fill='rgba(255,255,255,0.5)'/%3E%3Cpath d='M50 30 Q56 20 66 24' stroke='%237a5230' stroke-width='5' fill='none'/%3E%3Ccircle cx='68' cy='24' r='6' fill='%23ffb02e'/%3E%3C/svg%3E">
@@ -28,6 +28,8 @@
           <div class="hud-stats">
             <div class="hud-item">得分<b id="p1-score">600</b></div>
             <div class="hud-item">生命<b id="p1-lives">❤❤❤❤❤</b></div>
+            <div class="hud-item">血量<b id="p1-hp">3/3</b></div>
+            <div class="mini-hp"><div class="mini-hp-fill p1" id="p1-hp-bar"></div></div>
             <div class="hud-item">炸弹<b id="p1-bombs">1</b></div>
             <div class="hud-item">火力<b id="p1-range">1</b></div>
             <div class="hud-item">移速<b id="p1-speed">1</b></div>
@@ -45,6 +47,8 @@
           <div class="hud-stats">
             <div class="hud-item">得分<b id="p2-score">600</b></div>
             <div class="hud-item">生命<b id="p2-lives">❤❤❤❤❤</b></div>
+            <div class="hud-item">血量<b id="p2-hp">3/3</b></div>
+            <div class="mini-hp"><div class="mini-hp-fill p2" id="p2-hp-bar"></div></div>
             <div class="hud-item">炸弹<b id="p2-bombs">1</b></div>
             <div class="hud-item">火力<b id="p2-range">1</b></div>
             <div class="hud-item">移速<b id="p2-speed">1</b></div>
@@ -95,7 +99,8 @@
       <span class="tip-p1">P1 空格/J 放弹 · K 引爆 · E 道具</span>
       <span class="tip-p2">P2 F 放弹 · G 引爆 · R 道具</span>
       <span>🥊 K拳套踢弹 X穿刺弹</span>
-      <span>⭐ ★无敌 8秒 · G金币 +300</span>
+      <span>⭐ ★无敌 8秒 · G金币 +300 · H血包回血</span>
+      <span>❤ 每命 3 格血</span>
       <span>M 静音</span>
       <span id="gp-tip" style="display:none">🎮 手柄</span>
       <span>⚠️ 勿炸出口/道具</span>

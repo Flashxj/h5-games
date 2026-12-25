@@ -121,6 +121,8 @@ function makePlayer(id, keep) {
     moving: false,
     alive: true,
     lives: START_LIVES,
+    hp: PLAYER_MAX_HP,     // 当前血量：扣完 PLAYER_MAX_HP 格才掉 1 命
+    maxHp: PLAYER_MAX_HP,
     score: SHOP_START_SCORE,
     items: [],          // 携带道具栏：商店买的道具，战斗中使用（死亡不丢、跨关保留）
     deathT: 0,
@@ -175,6 +177,8 @@ function respawnPlayer(p) {
   p.moving = false;
   p.alive = true;
   p.deathT = 0;
+  p.hp = PLAYER_MAX_HP;
+  p.maxHp = PLAYER_MAX_HP;
   p.invuln = SPAWN_INVULN;
   p.remote = false;
   p.wallPass = false;
@@ -325,6 +329,7 @@ function loadLevel(newGame, keepRemote) {
     if (!newGame && keep && keep.lives <= 0 && !keep.alive) {
       p.lives = 0;
       p.alive = false;
+      p.hp = 0;
       p.deathT = 99;
     }
     players.push(p);
@@ -615,10 +620,26 @@ function tryBombAction(p) {
   if (placed) rumblePlayer(p, GP_RUMBLE_BOMB_MS, GP_RUMBLE_BOMB_WEAK, GP_RUMBLE_BOMB_STRONG);
 }
 
+/** 扣 1 格血；血未扣完不掉命，并给短暂无敌避免同一团火连扣 */
+function hurtPlayer(p) {
+  if (!p || !p.alive || game.state !== 'playing') return;
+  if (p.invuln > 0 || p.starT > 0) return;
+  p.hp = Math.max(0, (p.hp == null ? PLAYER_MAX_HP : p.hp) - 1);
+  if (p.hp <= 0) {
+    killPlayer(p);
+    return;
+  }
+  p.invuln = HIT_INVULN;
+  Sfx.hurt();
+  toast('-1', p.x + 0.5, p.y, '#ff6b6b');
+  FX.sparks && FX.sparks(p.x + 0.5, p.y + 0.5, 4, '#ff6b6b', 0.05);
+}
+
 function killPlayer(p) {
   if (!p || !p.alive || game.state !== 'playing') return;
   p.alive = false;
   p.deathT = 0;
+  p.hp = 0;
   p.lives--;
   p.moving = false;
   Sfx.die();
@@ -739,7 +760,7 @@ function flameDamage() {
     return false;
   };
   for (const p of players) {
-    if (p.alive && p.invuln <= 0 && p.starT <= 0 && !p.flamePass && hitAny(hitbox(p.x, p.y))) killPlayer(p);
+    if (p.alive && p.invuln <= 0 && p.starT <= 0 && !p.flamePass && hitAny(hitbox(p.x, p.y))) hurtPlayer(p);
   }
   for (const e of enemies) {
     if (!e.alive || !hitAny(hitbox(e.x, e.y))) continue;
@@ -858,7 +879,7 @@ function enemyTouchPlayer() {
         if (p.starT > 0) {
           killEnemy(e, p.id);    // 星星无敌：撞敌即灭
         } else {
-          killPlayer(p);
+          hurtPlayer(p);
           break;
         }
       }
@@ -872,6 +893,7 @@ function applyPowerup(p, type, tx, ty, opt) {
   if (type === 'G') Sfx.pickupGold();
   else if (type === 'I') Sfx.pickupStar();
   else if (type === 'L') Sfx.pickupLife();
+  else if (type === 'H') Sfx.pickupHeal();
   else Sfx.pickup();
   if (!noScore) addScore(p.id, type === 'G' ? GOLD_SCORE : 50);   // 金币本身就是奖励，不叠基础分
   let text;
@@ -905,7 +927,12 @@ function applyPowerup(p, type, tx, ty, opt) {
     text = '时间冻结！';
   } else if (type === 'L') {
     if (p.lives < MAX_LIVES) p.lives++;
+    p.hp = p.maxHp = PLAYER_MAX_HP;
     text = '生命 +1';
+  } else if (type === 'H') {
+    p.maxHp = PLAYER_MAX_HP;
+    p.hp = PLAYER_MAX_HP;
+    text = '血量回满！';
   } else if (type === 'K') {
     p.kick = true;
     text = '拳套！走向炸弹踢走它';
@@ -1194,8 +1221,8 @@ function updateHud() {
   const s = [
     game.score, game.levelNo, tLeft, game.mode, Math.ceil(game.freezeT),
     Bgm.getMuted() ? 1 : 0,
-    p1 ? [p1.score, p1.lives, p1.maxBombs, p1.range, Math.round(p1.speed * 100), spec(p1), (p1.items || []).join(''), p1.alive ? 1 : 0].join(',') : '',
-    p2 ? [p2.score, p2.lives, p2.maxBombs, p2.range, Math.round(p2.speed * 100), spec(p2), (p2.items || []).join(''), p2.alive ? 1 : 0].join(',') : '',
+    p1 ? [p1.score, p1.lives, p1.hp, p1.maxBombs, p1.range, Math.round(p1.speed * 100), spec(p1), (p1.items || []).join(''), p1.alive ? 1 : 0].join(',') : '',
+    p2 ? [p2.score, p2.lives, p2.hp, p2.maxBombs, p2.range, Math.round(p2.speed * 100), spec(p2), (p2.items || []).join(''), p2.alive ? 1 : 0].join(',') : '',
   ].join('|');
   if (s === hudCache) return;
   hudCache = s;
@@ -1222,6 +1249,8 @@ function updateHud() {
 
   const fillPlayerHud = (prefix, p) => {
     const livesEl = $(prefix + '-lives');
+    const hpEl = $(prefix + '-hp');
+    const hpBar = $(prefix + '-hp-bar');
     const bombsEl = $(prefix + '-bombs');
     const rangeEl = $(prefix + '-range');
     const speedEl = $(prefix + '-speed');
@@ -1234,6 +1263,8 @@ function updateHud() {
     if (!livesEl) return;
     if (!p) {
       livesEl.textContent = '';
+      if (hpEl) hpEl.textContent = '';
+      if (hpBar) hpBar.style.width = '0%';
       if (bombsEl) bombsEl.textContent = '';
       if (rangeEl) rangeEl.textContent = '';
       if (speedEl) speedEl.textContent = '';
@@ -1245,6 +1276,10 @@ function updateHud() {
     }
     if (scoreEl) scoreEl.textContent = p.score;
     livesEl.textContent = '❤'.repeat(Math.max(0, p.lives)) || '—';
+    const hp = p.alive ? Math.max(0, p.hp || 0) : 0;
+    const maxHp = p.maxHp || PLAYER_MAX_HP;
+    if (hpEl) hpEl.textContent = hp + '/' + maxHp;
+    if (hpBar) hpBar.style.width = Math.max(0, Math.min(1, hp / maxHp)) * 100 + '%';
     if (bombsEl) bombsEl.textContent = p.maxBombs;
     if (rangeEl) rangeEl.textContent = p.range;
     if (speedEl) speedEl.textContent = speedLevel(p);   // 移速档位（与商店口径一致）
@@ -1305,8 +1340,8 @@ function showOverlay(kind) {
         '<div class="ov-hint ov-hint-p2"><b>P2</b>WASD 移动 · F 放炸弹 · G 引爆 · <strong>R</strong> 用道具</div>' +
         '<div class="ov-hint ov-hint-shared">手柄：十字键/摇杆移动 · A 放炸弹 · B 引爆 · LB 用道具 · Start 暂停</div>' +
       '</div>' +
-      '道具：B炸弹 F火力 S移速 R遥控 W穿墙 P穿弹 V防火 C时钟 L生命<br>' +
-      '奖励：K拳套(踢弹) X穿刺弹 ★无敌星 G金币<br>' +
+      '道具：B炸弹 F火力 S移速 R遥控 W穿墙 P穿弹 V防火 C时钟 H血包 L生命<br>' +
+      '奖励：K拳套(踢弹) X穿刺弹 ★无敌星 G金币 · 每命 3 格血<br>' +
       '<strong>↑/↓ 选择起始关卡</strong> · 商店最多带 ' + MAX_CARRY_ITEMS + ' 件道具，战斗中再用<br>' +
       '每关开战前用自己的得分补给 · 消灭全部敌人后踩<strong>出口门</strong>过关 · <strong>M</strong> 静音';
     ovBtn.textContent = '单人游戏';
@@ -1393,6 +1428,7 @@ function shopLoadoutText(p) {
     + ' · 火力 ' + p.range + '/' + MAX_RANGE
     + ' · 移速 ' + speedLevel(p)
     + ' · 生命 ' + p.lives
+    + ' · 血量 ' + (p.alive ? p.hp : 0) + '/' + (p.maxHp || PLAYER_MAX_HP)
     + (owned.length ? '<br>已有 ' + owned.join(' ') : '');
 }
 
@@ -1944,6 +1980,7 @@ const Game = {
     detonateRemote,
     tryBombAction,
     killPlayer,
+    hurtPlayer,
     applyPowerup,
     useCarriedItem,
     changeLevel,

@@ -564,6 +564,7 @@ const Scene3D = (() => {
       enemyPool.forEach(m => { m.userData._active = false; });
       bombPool.forEach(m => { m.userData._active = false; });
       puPool.forEach(m => { m.userData._active = false; });
+      hud.clearBars();   // 本帧再按存活玩家重新挂血条
     }
 
     function disposeMesh(mesh) {
@@ -664,9 +665,11 @@ const Scene3D = (() => {
           mesh.position.set(ent.x + 0.5, 0.3 - t * 0.3, ent.y + 0.5);
           const s = Math.max(0.05, 1 - t);
           mesh.scale.set(s, s, s);
+          hud.hideBar(key);
           continue;
         }
         mesh.scale.set(1, 1, 1);
+        hud.syncBar(key, mesh, ent.maxHp > 0 ? ent.hp / ent.maxHp : 1, HP_BAR_Y);
         const alpha = (ent.invuln > 0 && (Math.floor(animT * 12) % 2 === 0)) ? 0.3 : 1;
         const wallAlpha = ent.wallPass ? 0.72 : 1;
         syncBiped(mesh, ent.x, ent.y, ent.dir, ent.moving, alpha * wallAlpha, animT);
