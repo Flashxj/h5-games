@@ -24,7 +24,7 @@ const levelCode = fs.readFileSync(path.join(__dirname, 'js/level.js'), 'utf8');
 
 {
   const cfg = new Function(
-    configCode + '\nreturn { COLS, ROWS, CELL, FUSE_TIME, FLAME_TIME, BASE_SPEED, MAX_SPEED, SPEED_STEP, BASE_RANGE, MAX_RANGE, MAX_BOMBS, SPAWN_INVULN, PLAYER_MAX_HP, HIT_INVULN, START_LIVES, MAX_LIVES, MAX_LEVEL, LEVEL_TIME, MAX_ENEMIES, PONTAN_COUNT, CLOCK_TIME, STAR_TIME, GOLD_SCORE, BOMB_KICK_SPEED, POWERUP_POOL, DX, DY, ENEMY, ENEMY_UNLOCK_LV, ENEMY_WEIGHT, ENEMY_WEIGHT_GROWTH, ENEMY_BALLOM_DECAY, ENEMY_WEIGHT_MIN, SPAWN_SAFE_AREA, TICK_MS, SHOP_START_SCORE, MAX_CARRY_ITEMS, SHOP_ORDER, SHOP_PRICES, SHOP_DESC };'
+    configCode + '\nreturn { COLS, ROWS, CELL, FUSE_TIME, FLAME_TIME, BASE_SPEED, MAX_SPEED, SPEED_STEP, BASE_RANGE, MAX_RANGE, MAX_BOMBS, SPAWN_INVULN, PLAYER_MAX_HP, HIT_INVULN, START_LIVES, MAX_LIVES, MAX_LEVEL, LEVEL_TIME, MAX_ENEMIES, PONTAN_COUNT, CLOCK_TIME, STAR_TIME, GOLD_SCORE, BOMB_KICK_SPEED, BORROW_KEEP_LIVES, POWERUP_POOL, DX, DY, ENEMY, ENEMY_UNLOCK_LV, ENEMY_WEIGHT, ENEMY_WEIGHT_GROWTH, ENEMY_BALLOM_DECAY, ENEMY_WEIGHT_MIN, SPAWN_SAFE_AREA, TICK_MS, SHOP_START_SCORE, MAX_CARRY_ITEMS, SHOP_ORDER, SHOP_PRICES, SHOP_DESC };'
   )();
   check('地图尺寸 21×13（紧凑版）', cfg.COLS === 21 && cfg.ROWS === 13);
   check('固定时间步 = 1000/60', Math.abs(cfg.TICK_MS - 1000 / 60) < 1e-9);
@@ -35,6 +35,11 @@ const levelCode = fs.readFileSync(path.join(__dirname, 'js/level.js'), 'utf8');
   check('同屏敌人上限 12', cfg.MAX_ENEMIES === 12);
   check('道具池含 14 种',
     ['B', 'F', 'S', 'R', 'W', 'P', 'V', 'C', 'L', 'H', 'K', 'X', 'I', 'G'].every(k => cfg.POWERUP_POOL.includes(k)));
+  check('生命道具出现率已上调（池中 ≥ 3 份）',
+    cfg.POWERUP_POOL.filter(k => k === 'L').length >= 3
+    && cfg.POWERUP_POOL.filter(k => k === 'L').length / cfg.POWERUP_POOL.length >= 0.1);
+  check('借命保留命数合法（借出方至少留 1 命）',
+    cfg.BORROW_KEEP_LIVES >= 1 && cfg.BORROW_KEEP_LIVES < cfg.MAX_LIVES);
   check('进阶道具参数合法', cfg.STAR_TIME > 0 && cfg.GOLD_SCORE > 0 && cfg.BOMB_KICK_SPEED > 0);
   check('商店售价覆盖可买道具', cfg.SHOP_START_SCORE > 0 && cfg.SHOP_ORDER.length === 13
     && cfg.SHOP_ORDER.every(k => cfg.SHOP_PRICES[k] > 0) && !cfg.SHOP_ORDER.includes('G')
@@ -409,6 +414,73 @@ run(`
 `);
 frames(120);
 check('双灭 Game Over', T.game.state === 'over');
+
+/* ---- 借命（双人：命尽出局按用道具键向存活队友借 1 命） ---- */
+T.startGame('2p');
+T.confirmShop();
+frames(5);
+run(`
+  players[0].lives = 1; players[0].invuln = 0; killPlayer(players[0]);   // 命尽出局（lives → 0）
+  players[1].lives = 4;
+`);
+frames(5);
+key('e');   // P1 出局时按用道具键 → 向 P2 借命
+check('借命成功：出局玩家立即重生',
+  T.players[0].alive && T.players[0].lives === 1 && T.players[0].hp === 3 && T.players[0].invuln > 0);
+check('借命扣队友 1 条命', T.players[1].lives === 3);
+check('借命后世界仍 playing', T.game.state === 'playing');
+
+/* 队友只剩 1 命（借出后留 0 命）时借不出去 */
+run(`
+  players[0].lives = 1; players[0].invuln = 0; killPlayer(players[0]);
+  players[1].lives = 1;
+`);
+frames(5);
+key('e');
+check('队友只剩 1 命无法借命',
+  !T.players[0].alive && T.players[0].lives === 0 && T.players[1].lives === 1);
+check('借命失败不算 Game Over（队友存活）', T.game.state === 'playing');
+
+/* 队友也阵亡（有命待重生）时借不出去 */
+run(`
+  players[1].lives = 3; players[1].invuln = 0; killPlayer(players[1]);
+`);
+frames(5);
+key('e');
+check('队友阵亡期间无法借命', !T.players[0].alive && T.players[0].lives === 0);
+frames(200);
+check('P2 自动重生后局面不受借命影响', T.players[1].alive && T.players[1].lives === 2);
+
+/* 有剩余生命的玩家死亡走自动重生，不消耗队友生命 */
+run(`
+  players[1].lives = 4;
+  players[0].alive = true; players[0].deathT = 0; players[0].hp = 3;
+  players[0].lives = 2; players[0].invuln = 0; killPlayer(players[0]);
+`);
+key('e');
+check('有命玩家不借命', !T.players[0].alive && T.players[0].lives === 1 && T.players[1].lives === 4);
+frames(120);
+check('有命玩家正常自动重生', T.players[0].alive);
+
+/* P2 用 R 键借命 */
+run(`
+  players[1].lives = 1; players[1].invuln = 0; killPlayer(players[1]);
+  players[0].lives = 5;
+`);
+frames(5);
+key('r');
+check('P2 按 R 借命成功', T.players[1].alive && T.players[1].lives === 1 && T.players[0].lives === 4);
+
+/* 单人模式没有队友，无法借命 */
+T.startGame('1p');
+T.confirmShop();
+frames(5);
+run(`players[0].lives = 1; players[0].invuln = 0; killPlayer(players[0]);`);
+frames(5);
+key('e');
+check('单人模式无法借命', !T.players[0].alive);
+frames(120);
+check('单人命尽照常 Game Over', T.game.state === 'over');
 
 /* ---- 道具效果 ---- */
 T.startGame('1p');
@@ -838,6 +910,14 @@ if (GI) {
   const sp0 = T.players[0].speed;
   press(pad1, 4); frames(1); lift(pad1, 4); frames(1);   // LB
   check('手柄 LB 使用携带道具', T.players[0].items.length === 0 && T.players[0].speed > sp0);
+
+  // 出局玩家按 LB 借命（双手柄：②→P2，向存活的 P1 借 1 命）
+  run(`
+    players[0].lives = 4;
+    players[1].lives = 1; players[1].invuln = 0; killPlayer(players[1]);
+  `);
+  press(pad2, 4); frames(1); lift(pad2, 4); frames(1);   // ②号手柄 LB
+  check('手柄 LB 借命', T.players[1].alive && T.players[1].lives === 1 && T.players[0].lives === 3);
 
   // 断开 2 号手柄：回到单手柄→P2
   GI.injectPads([pad1]);

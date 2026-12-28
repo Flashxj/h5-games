@@ -191,6 +191,28 @@ function respawnPlayer(p) {
   Sfx.respawn();
 }
 
+/* ---------------- 借命（仅双人合作） ---------------- */
+/** 队友能否借出一条命：须存活，且借出后仍保留至少 BORROW_KEEP_LIVES 命 */
+function canLendLife(q) {
+  return !!(q && q.alive && q.lives > BORROW_KEEP_LIVES);
+}
+/** 命尽出局的玩家向存活队友借 1 条命并立即重生
+    （借自己的用道具键触发：P1 E / P2 R / 手柄 LB / 触屏 🎒） */
+function tryBorrowLife(p) {
+  if (game.state !== 'playing' || game.mode !== '2p') return false;
+  if (!p || p.alive || p.lives > 0) return false;   // 有命玩家等自动重生即可，不走借命
+  const mate = players[1 - p.id];
+  if (!canLendLife(mate)) return false;
+  mate.lives--;
+  p.lives = 1;
+  respawnPlayer(p);
+  hudCache = '';    // 立即刷新 HUD（两边命数与状态文字都变了）
+  toast('借命成功！', p.x + 0.5, p.y, '#7ee0ff');
+  toast('-1', mate.x + 0.5, mate.y, '#ff9a5a');
+  FX.ring && FX.ring(p.x + 0.5, p.y + 0.5, 1.2);
+  return true;
+}
+
 function pickEnemyKind(levelNo) {
   /* 关卡递进 = 敌人种类变多 + 高级怪占比上升（按权重抽取，见 config.js ENEMY_* 常量）。
      各种类速度固定（ENEMY 表），关卡不再整体加速——难度靠编成与数量，不靠速度膨胀 */
@@ -1286,8 +1308,11 @@ function updateHud() {
     if (remoteEl) remoteEl.textContent = spec(p);
     const down = !p.alive;
     if (stateEl) {
-      stateEl.textContent = !down ? '作战'
-        : (p.lives > 0 ? '重生中' : '出局');
+      if (!down) stateEl.textContent = '作战';
+      else if (p.lives > 0) stateEl.textContent = '重生中';
+      else if (game.mode === '2p' && canLendLife(players[1 - p.id]))
+        stateEl.textContent = '按 ' + (p.id === 0 ? 'E' : 'R') + ' 借命';
+      else stateEl.textContent = '出局';
     }
     if (block) block.classList.toggle('down', down);
   };
@@ -1339,6 +1364,7 @@ function showOverlay(kind) {
         '<div class="ov-hint ov-hint-p1"><b>P1</b>方向键移动 · 空格/J 放炸弹 · K 引爆 · <strong>E</strong> 用道具<br>单人时 WASD 也可</div>' +
         '<div class="ov-hint ov-hint-p2"><b>P2</b>WASD 移动 · F 放炸弹 · G 引爆 · <strong>R</strong> 用道具</div>' +
         '<div class="ov-hint ov-hint-shared">手柄：十字键/摇杆移动 · A 放炸弹 · B 引爆 · LB 用道具 · Start 暂停</div>' +
+        '<div class="ov-hint ov-hint-shared">双人：命尽出局按自己的用道具键（E / R / LB）向队友借 1 条命复活</div>' +
       '</div>' +
       '道具：B炸弹 F火力 S移速 R遥控 W穿墙 P穿弹 V防火 C时钟 H血包 L生命<br>' +
       '奖励：K拳套(踢弹) X穿刺弹 ★无敌星 G金币 · 每命 3 格血<br>' +
@@ -1701,7 +1727,10 @@ function onKeyDown(e) {
     const deton = playerForDetonateKey(k);
     if (deton) detonateRemote(deton);
     const itemUser = playerForItemKey(k);
-    if (itemUser && itemUser.alive) useCarriedItem(itemUser);
+    if (itemUser) {
+      if (itemUser.alive) useCarriedItem(itemUser);
+      else tryBorrowLife(itemUser);   // 命尽出局：用道具键改为向队友借命
+    }
   }
 
   if (game.state === 'title' || game.state === 'over') {
@@ -1741,10 +1770,14 @@ function samplePadActions() {
     const gp = padSlotOf(i);
     if (gp < 0) continue;
     const p = players[i];
-    if (!p || !p.alive) continue;
-    if (GamepadInput.bombEdge(gp)) tryBombAction(p);
-    else if (GamepadInput.detonateEdge(gp)) detonateRemote(p);
-    else if (GamepadInput.itemEdge(gp)) useCarriedItem(p);
+    if (!p) continue;
+    if (p.alive) {
+      if (GamepadInput.bombEdge(gp)) tryBombAction(p);
+      else if (GamepadInput.detonateEdge(gp)) detonateRemote(p);
+      else if (GamepadInput.itemEdge(gp)) useCarriedItem(p);
+    } else if (GamepadInput.itemEdge(gp)) {
+      tryBorrowLife(p);   // 命尽出局：LB 借命（放弹/引爆不允许）
+    }
   }
 }
 
@@ -1885,7 +1918,10 @@ function bindEvents() {
     tItem.addEventListener('pointerdown', e => {
       e.preventDefault();
       Sfx.unlock();
-      if (game.state === 'playing' && players[0]) useCarriedItem(players[0]);
+      if (game.state === 'playing' && players[0]) {
+        if (players[0].alive) useCarriedItem(players[0]);
+        else tryBorrowLife(players[0]);   // 命尽出局：🎒 键改为向队友借命
+      }
     });
   }
   const tBomb = document.getElementById('t-bomb');
