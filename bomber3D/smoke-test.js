@@ -24,7 +24,7 @@ const levelCode = fs.readFileSync(path.join(__dirname, 'js/level.js'), 'utf8');
 
 {
   const cfg = new Function(
-    configCode + '\nreturn { COLS, ROWS, CELL, FUSE_TIME, FLAME_TIME, BASE_SPEED, MAX_SPEED, SPEED_STEP, BASE_RANGE, MAX_RANGE, MAX_BOMBS, SPAWN_INVULN, PLAYER_MAX_HP, HIT_INVULN, START_LIVES, MAX_LIVES, MAX_LEVEL, LEVEL_TIME, MAX_ENEMIES, PONTAN_COUNT, CLOCK_TIME, STAR_TIME, GOLD_SCORE, BOMB_KICK_SPEED, BORROW_KEEP_LIVES, POWERUP_POOL, DX, DY, ENEMY, ENEMY_UNLOCK_LV, ENEMY_WEIGHT, ENEMY_WEIGHT_GROWTH, ENEMY_BALLOM_DECAY, ENEMY_WEIGHT_MIN, SPAWN_SAFE_AREA, TICK_MS, SHOP_START_SCORE, MAX_CARRY_ITEMS, SHOP_ORDER, SHOP_PRICES, SHOP_DESC };'
+    configCode + '\nreturn { COLS, ROWS, CELL, FUSE_TIME, FLAME_TIME, BASE_SPEED, MAX_SPEED, SPEED_STEP, BASE_RANGE, MAX_RANGE, MAX_BOMBS, SPAWN_INVULN, PLAYER_MAX_HP, HIT_INVULN, START_LIVES, MAX_LIVES, MAX_LEVEL, LEVEL_TIME, MAX_ENEMIES, PONTAN_COUNT, CLOCK_TIME, STAR_TIME, GOLD_SCORE, BOMB_KICK_SPEED, BORROW_KEEP_LIVES, POWERUP_POOL, DX, DY, ENEMY, ENEMY_UNLOCK_LV, ENEMY_WEIGHT, ENEMY_WEIGHT_GROWTH, ENEMY_BALLOM_DECAY, ENEMY_WEIGHT_MIN, SPAWN_SAFE_AREA, TICK_MS, SHOP_START_SCORE, MAX_CARRY_ITEMS, SHOP_ORDER, SHOP_PRICES, SHOP_DESC, BOSS_EVERY, BOSS_HP_BASE, BOSS_HP_GROWTH, BOSS_SIZE, BOSS_SPEED, BOSS_ENRAGE_SPEED, BOSS_FIRE_CD, BOSS_ENRAGE_CD, BOSS_BULLET_SPEED, BOSS_MAX_BULLETS, BOSS_SCORE, PROGRESS_KEY, isBossLevel, bossTierOf, bossHpFor };'
   )();
   check('地图尺寸 21×13（紧凑版）', cfg.COLS === 21 && cfg.ROWS === 13);
   check('固定时间步 = 1000/60', Math.abs(cfg.TICK_MS - 1000 / 60) < 1e-9);
@@ -68,6 +68,15 @@ const levelCode = fs.readFileSync(path.join(__dirname, 'js/level.js'), 'utf8');
     && Object.values(cfg.ENEMY_UNLOCK_LV).every(lv => lv >= 1 && lv <= 8)
     && cfg.ENEMY_WEIGHT_GROWTH >= 0 && cfg.ENEMY_BALLOM_DECAY >= 0
     && cfg.ENEMY_WEIGHT_MIN > 0 && cfg.SPAWN_SAFE_AREA >= 4);
+  check('Boss 每 5 关一个（5/10/50 是，1~4/6 否）',
+    cfg.isBossLevel(5) && cfg.isBossLevel(10) && cfg.isBossLevel(50)
+    && !cfg.isBossLevel(1) && !cfg.isBossLevel(4) && !cfg.isBossLevel(6));
+  check('Boss 血量随轮次递增（第5关 6 血、第10关 8 血、第15关 10 血）',
+    cfg.bossHpFor(5) === 6 && cfg.bossHpFor(10) === 8 && cfg.bossHpFor(15) === 10);
+  check('Boss 2×2 占地且战斗参数合法',
+    cfg.BOSS_SIZE === 2 && cfg.BOSS_BULLET_SPEED > 0 && cfg.BOSS_MAX_BULLETS > 0
+    && cfg.BOSS_ENRAGE_CD < cfg.BOSS_FIRE_CD && cfg.BOSS_ENRAGE_SPEED > cfg.BOSS_SPEED);
+  check('进度存档键带 .v1 后缀', typeof cfg.PROGRESS_KEY === 'string' && cfg.PROGRESS_KEY.endsWith('.v1'));
 }
 
 /* Level.build 独立跑（依赖 config） */
@@ -107,6 +116,76 @@ const levelCode = fs.readFileSync(path.join(__dirname, 'js/level.js'), 'utf8');
   check('Level.build 30 次结构合法', ok);
   check('出生点 1,1 可站立', lvl.cell(1, 1) !== 1);
   check('出生角 L 形空地 + 逃生格（30 次开局不堵人）', spawnOk);
+}
+
+/* Level.buildBoss 独立跑：Boss 竞技场结构（钢柱环 + 四边缺口 + 内场全空 + 出口隐藏） */
+{
+  const lvl = new Function(configCode + '\n' + levelCode + '\nreturn Level;')();
+  let ok = true, exitOk = true, spawnOk = true;
+  try {
+    for (let i = 0; i < 20; i++) {
+      lvl.buildBoss();
+      // 边界钢柱
+      if (lvl.cell(0, 0) !== 1 || lvl.cell(20, 12) !== 1) ok = false;
+      // 钢柱环：上下边（中央缺口 x∈[9,11] 除外）+ 左右边（中央缺口 y∈[5,7] 除外）
+      for (const [x, y] of [[6, 3], [7, 3], [8, 3], [12, 3], [13, 3], [14, 3],
+        [6, 9], [7, 9], [8, 9], [12, 9], [13, 9], [14, 9],
+        [6, 4], [6, 8], [14, 4], [14, 8]]) {
+        if (lvl.cell(x, y) !== 1) ok = false;
+      }
+      // 四边中央缺口开放（2×2 的 Boss 可出入，玩家更易穿行）
+      for (const [x, y] of [[9, 3], [10, 3], [11, 3], [9, 9], [10, 9], [11, 9],
+        [6, 5], [6, 6], [6, 7], [14, 5], [14, 6], [14, 7]]) {
+        if (lvl.cell(x, y) !== 0) ok = false;
+      }
+      // 中央内场全空（掏空区域 7..13 × 4..8）
+      for (let y = 4; y <= 8; y++)
+        for (let x = 7; x <= 13; x++)
+          if (lvl.cell(x, y) !== 0) ok = false;
+      // Boss 出生位（内场中心 2×2，左上角 9,5）四格全空
+      for (const [x, y] of [[9, 5], [10, 5], [9, 6], [10, 6]])
+        if (lvl.cell(x, y) !== 0) ok = false;
+      // 出口：开局隐藏且落在空地（内场中心）
+      const ex = lvl.exit();
+      if (ex.revealed || lvl.cell(ex.tx, ex.ty) !== 0) exitOk = false;
+      // 出生角安全（与 ensureSafeSpawns 同口径）：L 形 3 格空地 + 只走空地的 BFS 可达 ≥ 4
+      // （Boss 关无石柱格阵，逃生路线可能走其他方向，故验连通面积而非固定逃生格）
+      const bfsArea = (sx, sy) => {
+        const seen = new Set([sy * 21 + sx]);
+        const q = [[sx, sy]];
+        let area = 0;
+        while (q.length) {
+          const [cx, cy] = q.shift();
+          area++;
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const nx = cx + dx, ny = cy + dy;
+            if (nx < 0 || ny < 0 || nx >= 21 || ny >= 13) continue;
+            const k = ny * 21 + nx;
+            if (seen.has(k)) continue;
+            seen.add(k);
+            if (lvl.cell(nx, ny) === 0) q.push([nx, ny]);
+          }
+        }
+        return area;
+      };
+      for (const [sx, sy, l] of [
+        [1, 1, [[1, 1], [2, 1], [1, 2]]],
+        [19, 1, [[19, 1], [18, 1], [19, 2]]],
+      ]) {
+        if (!l.every(([x, y]) => lvl.cell(x, y) === 0)) spawnOk = false;
+        if (bfsArea(sx, sy) < 4) spawnOk = false;
+      }
+      // 外圈有一定数量软砖（道具载体）
+      let bricks = 0;
+      for (let y = 1; y < 12; y++)
+        for (let x = 1; x < 20; x++)
+          if (lvl.cell(x, y) === 2) bricks++;
+      if (bricks < 5) ok = false;
+    }
+  } catch (e) { ok = false; console.log('  ' + e.message); }
+  check('Level.buildBoss 20 次结构合法（钢柱环 + 缺口 + 内场全空）', ok);
+  check('Boss 关出口开局隐藏且落在空地', exitOk);
+  check('Boss 关出生角安全（20 次开局不堵人）', spawnOk);
 }
 
 /* ================= 第二部分：无头模拟 ================= */
@@ -153,6 +232,7 @@ function el(id) {
 let rafCb = null;
 const listeners = {};
 let t = 0;
+const store = new Map();   // localStorage 内存桩：验证进度存档读写
 const sandbox = {
   console,
   Math,
@@ -174,9 +254,9 @@ const sandbox = {
     body: { appendChild: () => {}, addEventListener: () => {} },
   },
   localStorage: {
-    getItem: () => null,
-    setItem: () => {},
-    removeItem: () => {},
+    getItem: k => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: k => { store.delete(k); },
   },
 };
 sandbox.window = sandbox;
@@ -194,6 +274,7 @@ const stubRender = {
   beginFrame() {}, endFrame() {}, drawMenuBg() {},
   drawExit() {}, drawPowerup() {}, drawPlayerEntity() {},
   drawEnemyEntity() {}, drawBombEntity() {}, drawFlame() {},
+  drawBossEntity() {}, drawBossBullet() {},
 };
 sandbox.Render = stubRender;
 sandbox.FX = stubFX;
@@ -218,6 +299,7 @@ vm.runInContext(`
     get players(){return players}, get enemies(){return enemies},
     get bombs(){return bombs}, get flames(){return flames},
     get droppedPowerups(){return droppedPowerups},
+    get boss(){return boss}, get bossBullets(){return bossBullets},
     get titleIdx(){return titleIdx}, get selLevel(){return selLevel},
     confirmShop, buyShopItem, shopCanBuy };
 `, sandbox);
@@ -1032,11 +1114,19 @@ section('关前商店');
     && T.players[1].items.length === 0 && T.players[0].items.length === 1);
 }
 
-/* ---- 起始关卡选择 ---- */
-section('起始关卡选择');
+/* ---- 选关解锁 + 起始关卡选择（打过才能选下一关） ---- */
+section('选关解锁 + 起始关卡选择');
 {
   const maxLv = vm.runInContext('MAX_LEVEL', sandbox);
   run("game.state = 'title'; showOverlay('title');");
+  // 锁定：只解锁到第 3 关时，选不过 3
+  vm.runInContext('Game.debug().setUnlocked(3)', sandbox);
+  T.changeLevel(999);
+  check('未解锁的关卡不能选（上限 = 已解锁数）', T.selLevel === 3);
+  T.changeLevel(-999);
+  check('changeLevel 回到 1', T.selLevel === 1);
+  // 全解锁：恢复原有选关用例
+  vm.runInContext('Game.debug().setUnlocked(' + maxLv + ')', sandbox);
   check('标题界面关卡初始为 1', T.selLevel === 1);
   key('arrowdown');
   check('↓ 起始关卡 +1', T.selLevel === 2);
@@ -1064,6 +1154,166 @@ section('起始关卡选择');
   T.changeLevel(-3);   // 归位，避免影响后续用例
 }
 
+/* ---- Boss 关（每 5 关一个：2×2 巨型怪 / 血条 / 吐子弹 / 专属竞技场 / 过关解锁） ---- */
+section('Boss 关');
+{
+  // 上一段已把解锁上限设为 MAX_LEVEL；选第 5 关开局
+  run("game.state = 'title'; showOverlay('title');");
+  T.changeLevel(-999);
+  T.changeLevel(4);
+  check('选中第 5 关（Boss 关）', T.selLevel === 5 && run('isBossLevel(selLevel)'));
+  T.startGame('1p');
+  check('Boss 关先商店后开战', T.game.state === 'shop' && T.game.levelNo === 5);
+  T.confirmShop();
+  check('Boss 关不刷普通敌人', T.enemies.length === 0);
+  check('Boss 已生成（第 5 关 = 6 血）', !!T.boss && T.boss.alive && T.boss.hp === 6 && T.boss.maxHp === 6);
+  check('Boss 出生在内场中心（2×2 左上角 9,5）', T.boss.x === 9 && T.boss.y === 5);
+  check('Boss 关出口开局隐藏', run('!Level.exit().revealed'));
+  check('Boss 关竞技场：内场空 + 钢柱环',
+    run('Level.cell(10, 6) === 0 && Level.cell(8, 3) === 1'));
+
+  /* 冻结时钟做可控实验：Boss 不动，放炸弹炸它 */
+  run(`
+    game.freezeT = 999;
+    players[0].x = 8; players[0].y = 5;      // 站 Boss 左侧（内场空地）
+    players[0].invuln = 999;
+    bombs.length = 0; flames.length = 0;
+    placeBomb(players[0]);
+  `);
+  frames(140);
+  check('炸弹爆炸扣 Boss 1 血', T.boss.hp === 5);
+  check('冻结时 Boss 不移动', run('boss.x === 9 && boss.y === 5'));
+
+  /* 直接伤害扣到残血，再一颗炸弹击败 */
+  run('game.freezeT = 0;');
+  run('damageBoss(0); damageBoss(0); damageBoss(0); damageBoss(0);');   // 5 → 1
+  check('连续命中把 Boss 打到残血', T.boss.hp === 1 && T.boss.alive);
+  const scoreBefore = T.players[0].score;
+  run(`
+    bombs.length = 0; flames.length = 0;
+    players[0].x = 8; players[0].y = 5;
+    placeBomb(players[0]);
+  `);
+  frames(140);
+  check('爆炸击败 Boss', !T.boss.alive && T.boss.hp === 0);
+  check('击败 Boss 加分（第 1 轮 5000）', T.players[0].score >= scoreBefore + 5000);
+  check('Boss 死后出口显形', run('Level.exit().revealed'));
+
+  /* 踩门过关 → 下一关普通关 + 解锁进度写入存档 */
+  vm.runInContext('Game.debug().setUnlocked(5)', sandbox);   // 重置解锁上限，精确验证「过关解锁」
+  run(`
+    const ex = Level.exit();
+    players[0].x = ex.tx; players[0].y = ex.ty;
+  `);
+  frames(10);
+  check('Boss 关踩门过关', T.game.state === 'clear');
+  frames(200);
+  check('过关后进第 6 关（普通关）商店', T.game.levelNo === 6 && T.game.state === 'shop');
+  check('过关解锁第 6 关', run('Game.debug().unlockedMax') === 6);
+  check('解锁进度已持久化到 localStorage', store.get('bomber3d.progress.v1') === '6');
+  run('unlockedMax = 1; loadProgress();');
+  check('重读进度存档恢复解锁数', run('Game.debug().unlockedMax') === 6);
+  T.confirmShop();
+  check('第 6 关是普通关（有敌人、无 Boss）', T.enemies.length > 0 && !T.boss && T.game.state === 'playing');
+
+  /* 吐子弹与各类碰撞（重开一关 Boss 做子弹实验） */
+  vm.runInContext('Game.debug().setUnlocked(' + vm.runInContext('MAX_LEVEL', sandbox) + ')', sandbox);
+  run("game.state = 'title'; showOverlay('title');");
+  T.changeLevel(-999);
+  T.changeLevel(4);
+  T.startGame('1p');
+  T.confirmShop();
+  frames(3);
+  run('boss.fireT = 0;');
+  frames(2);
+  check('Boss 朝玩家吐子弹', T.bossBullets.length >= 1);
+
+  // 子弹被钢柱挡住（掩体有效）
+  run(`
+    bossBullets.length = 0;
+    boss.fireT = 999;    // 实验期间不再产生新弹
+    bossBullets.push({ x: 7.5, y: 4.5, vx: -3, vy: 0, t: 0 });   // 向左飞向 (6,4) 钢柱
+  `);
+  frames(30);
+  check('子弹撞钢柱消失（掩体有效）', T.bossBullets.length === 0 && run('Level.cell(6, 4) === 1'));
+
+  // 子弹炸开软砖
+  run(`
+    Level.setBrick(7, 6);
+    bossBullets.length = 0;
+    bossBullets.push({ x: 7.5, y: 6.5, vx: -3, vy: 0, t: 0 });
+  `);
+  frames(20);
+  check('子弹炸开软砖开路', run('Level.cell(7, 6) === 0') && T.bossBullets.length === 0);
+
+  // 子弹命中玩家扣 1 格血
+  run(`
+    game.freezeT = 5;    // Boss 定住，排除接触伤害干扰
+    players[0].x = 10; players[0].y = 8;
+    players[0].invuln = 0; players[0].starT = 0; players[0].hp = 3;
+    bossBullets.length = 0;
+    bossBullets.push({ x: 10.5, y: 9.5, vx: 0, vy: -3, t: 0 });   // 向上飞向玩家
+  `);
+  frames(20);
+  check('子弹命中玩家扣 1 格血', T.players[0].hp === 2 && T.bossBullets.length === 0);
+
+  // 火焰摧毁子弹
+  run(`
+    players[0].x = 1; players[0].y = 1;
+    flames.length = 0;
+    flames.push({ tx: 8, ty: 6, t: 1 });
+    bossBullets.length = 0;
+    bossBullets.push({ x: 7.5, y: 6.5, vx: 3, vy: 0, t: 0 });
+  `);
+  frames(16);
+  check('火焰摧毁子弹', T.bossBullets.length === 0);
+  run('flames.length = 0; game.freezeT = 0;');
+
+  // 超时 → Boss 狂暴（不刷 Pontan）
+  run('game.timeLeft = 0.05;');
+  frames(20);
+  check('Boss 关超时触发狂暴', run('game.frenzy && boss.enraged'));
+  check('狂暴不刷 Pontan', T.enemies.length === 0);
+
+  // Boss 身体接触扣血；星星免疫且不反杀
+  run(`
+    game.freezeT = 999;
+    players[0].x = boss.x + 0.5; players[0].y = boss.y + 0.5;   // 站进 Boss 占地
+    players[0].invuln = 0; players[0].starT = 0; players[0].hp = 3;
+  `);
+  frames(3);
+  check('Boss 身体接触扣 1 格血', T.players[0].hp === 2);
+  run(`
+    players[0].hp = 3; players[0].invuln = 0; players[0].starT = 5;
+  `);
+  frames(3);
+  check('星星撞 Boss：不扣血也不反杀', T.players[0].hp === 3 && T.boss.alive && T.boss.hp === 6);
+  run('game.freezeT = 0; players[0].starT = 0;');
+
+  // Boss 关炸道具不刷怪
+  run(`
+    boss.x = 12; boss.y = 5; boss.tx = 12; boss.ty = 5;   // 把 Boss 挪离实验区
+    droppedPowerups.length = 0;
+    droppedPowerups.push({ tx: 8, ty: 8, type: 'G' });
+    players[0].x = 8; players[0].y = 7;
+    players[0].invuln = 999;
+    bombs.length = 0; flames.length = 0;
+    placeBomb(players[0]);
+  `);
+  frames(140);
+  check('Boss 关炸道具不刷怪', T.enemies.length === 0 && T.droppedPowerups.length === 0);
+
+  // 第 10 关 Boss：轮次 2 → 8 血、加分提升、换配色轮次
+  vm.runInContext('Game.debug().setUnlocked(' + vm.runInContext('MAX_LEVEL', sandbox) + ')', sandbox);
+  run("game.state = 'title'; showOverlay('title');");
+  T.changeLevel(-999);
+  T.changeLevel(9);
+  T.startGame('1p');
+  T.confirmShop();
+  check('第 10 关 Boss = 轮次 2 · 8 血 · 7500 分',
+    !!T.boss && T.boss.tier === 2 && T.boss.maxHp === 8 && T.boss.score === 7500);
+}
+
 /* ---- HTML / 交付检查 ---- */
 section('交付检查');
 const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
@@ -1087,7 +1337,13 @@ check('README.md 存在', fs.readFileSync(path.join(__dirname, 'README.md'), 'ut
   const audio = fs.readFileSync(path.join(__dirname, 'js/audio.js'), 'utf8');
   check('音效含新增方法',
     ['brick', 'detonate', 'freeze', 'pause', 'over', 'respawn', 'frenzy', 'bump', 'fuse',
-      'pickupGold', 'pickupStar', 'pickupLife', 'pickupHeal', 'hurt', 'shopBuy'].every(n => audio.includes(n + '(')));
+      'pickupGold', 'pickupStar', 'pickupLife', 'pickupHeal', 'hurt', 'shopBuy',
+      'spit', 'bossHit', 'bossDie'].every(n => audio.includes(n + '(')));
+  const sceneSrc = fs.readFileSync(path.join(__dirname, 'js/scene.js'), 'utf8');
+  check('场景含 Boss / 子弹渲染接口',
+    sceneSrc.includes('drawBossEntity') && sceneSrc.includes('drawBossBullet')
+    && sceneSrc.includes('makeBossMesh'));
+  check('模型含 Boss 巨型怪', models.includes('makeBossMesh') && models.includes('bossPalette'));
   const gpSrc = fs.readFileSync(path.join(__dirname, 'js/gamepad.js'), 'utf8');
   check('手柄模块含双手柄与注入接口',
     gpSrc.includes('双手柄') && gpSrc.includes('injectPads') && gpSrc.includes('bombEdge')

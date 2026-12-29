@@ -19,6 +19,14 @@ const Bombers3D = (() => {
     pass:     { body: 0xff7ab8, foot: 0xb03d78 },
     pontan:   { body: 0xffe873, foot: 0xc9a012 },
     bomb: 0x2b2b33, bombRemote: 0x1a3a8f,
+    // Boss 轮次配色（按 tier 循环取用）：躯体 / 深色（角·脚·背刺）/ 腹甲
+    bossPalette: [
+      { body: 0xc0392b, dark: 0x7a1f14, belly: 0xe8b04a },   // 轮 1 · 赤红
+      { body: 0x8e44ad, dark: 0x5b2c6f, belly: 0xd4acff },   // 轮 2 · 暗紫
+      { body: 0x2471a3, dark: 0x154360, belly: 0xaed6f1 },   // 轮 3 · 深蓝
+      { body: 0x1e8449, dark: 0x145a32, belly: 0xa9dfbf },   // 轮 4 · 墨绿
+      { body: 0xb9770e, dark: 0x7e5109, belly: 0xfad7a0 },   // 轮 5 · 鎏金
+    ],
   };
 
   function mat(color, opts) {
@@ -563,6 +571,68 @@ const Bombers3D = (() => {
     return g;
   }
 
+  /* ---------- Boss（巨型怪：约 2 格宽高的独眼巨兽，吐子弹攻击；按轮次配色） ----------
+     footL/footR 供渲染层行走摆动；瞳孔经 addTrackEyes 追踪最近玩家 */
+  function makeBossMesh(tier) {
+    const pal = COLORS.bossPalette[(Math.max(1, tier | 0) - 1) % COLORS.bossPalette.length];
+    const g = new THREE.Group();
+    const bodyMat = mat(pal.body);
+    const darkMat = mat(pal.dark);
+    const bellyMat = mat(pal.belly);
+    const mouthMat = mat(0x4a1420);
+    const dark = mat(0x1a1420);
+
+    // 庞大躯干 + 浅色腹甲
+    const body = addMesh(g, new THREE.SphereGeometry(0.8, 28, 22), bodyMat, 0, 1.0, 0);
+    body.scale.set(1.2, 1.05, 1.1);
+    const belly = addMesh(g, new THREE.SphereGeometry(0.52, 20, 16), bellyMat, 0, 0.78, 0.42);
+    belly.scale.set(1.15, 0.95, 0.5);
+
+    // 双角 + 背刺
+    const hornL = addMesh(g, new THREE.ConeGeometry(0.13, 0.5, 8), darkMat, -0.38, 1.95, 0);
+    hornL.rotation.z = 0.5;
+    const hornR = addMesh(g, new THREE.ConeGeometry(0.13, 0.5, 8), darkMat, 0.38, 1.95, 0);
+    hornR.rotation.z = -0.5;
+    for (let i = 0; i < 3; i++) {
+      const spike = addMesh(g, new THREE.ConeGeometry(0.1, 0.3 - i * 0.05, 6), darkMat,
+        0, 1.72 - i * 0.3, -0.6 - i * 0.1);
+      spike.rotation.x = -0.7;
+    }
+
+    // 小圆臂 + 大脚（行走摆动挂点）
+    const armL = addMesh(g, new THREE.SphereGeometry(0.18, 12, 10), bodyMat, -0.95, 0.95, 0.12);
+    const armR = addMesh(g, new THREE.SphereGeometry(0.18, 12, 10), bodyMat, 0.95, 0.95, 0.12);
+    const footL = addMesh(g, new THREE.SphereGeometry(0.26, 14, 12), darkMat, -0.42, 0.16, 0.08);
+    footL.scale.set(1.15, 0.6, 1.45);
+    const footR = addMesh(g, new THREE.SphereGeometry(0.26, 14, 12), darkMat, 0.42, 0.16, 0.08);
+    footR.scale.set(1.15, 0.6, 1.45);
+
+    // 大眼（追踪玩家）+ 怒眉
+    addTrackEyes(g, 1.42, 0.66, 0.3, 0.19, 0.08);
+    const browL = addMesh(g, new THREE.BoxGeometry(0.3, 0.06, 0.08), dark, -0.3, 1.68, 0.66);
+    browL.rotation.z = 0.4;
+    const browR = addMesh(g, new THREE.BoxGeometry(0.3, 0.06, 0.08), dark, 0.3, 1.68, 0.66);
+    browR.rotation.z = -0.4;
+
+    // 大嘴 + 獠牙（吐弹的嘴）
+    const jaw = addMesh(g, new THREE.SphereGeometry(0.2, 14, 10), mouthMat, 0, 1.0, 0.72);
+    jaw.scale.set(1.5, 0.7, 0.5);
+    addMesh(g, new THREE.ConeGeometry(0.045, 0.12, 5), mat(0xffffff), -0.12, 1.08, 0.82).rotation.x = Math.PI;
+    addMesh(g, new THREE.ConeGeometry(0.045, 0.12, 5), mat(0xffffff), 0.12, 1.08, 0.82).rotation.x = Math.PI;
+
+    g.userData.footL = footL;
+    g.userData.footR = footR;
+    g.userData.handL = armL;
+    g.userData.handR = armR;
+    g.userData.handLz = armL.position.z;
+    g.userData.handRz = armR.position.z;
+    g.userData.transparent = false;
+    g.userData.flashMats = [bodyMat, darkMat];
+    g.userData.bodyMat = bodyMat;
+    g.userData.baseColor = pal.body;
+    return g;
+  }
+
   /* ---------- 出口门 ---------- */
   function makeExitMesh() {
     const g = new THREE.Group();
@@ -599,7 +669,7 @@ const Bombers3D = (() => {
 
   return {
     COLORS, mat, yawFromDir,
-    makePlayerMesh, makeEnemyMesh, makeBombMesh,
+    makePlayerMesh, makeEnemyMesh, makeBossMesh, makeBombMesh,
     makePowerupMesh, makeExitMesh, powerupIconURL,
   };
 })();

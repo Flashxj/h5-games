@@ -109,6 +109,10 @@ const Sfx = (() => {
     reveal() { tone(523, 0.09, 'square', 0.12, 784); tone(784, 0.12, 'square', 0.12, 1046, null, 0.09); },
     menuSelect() { tone(660, 0.06, 'square', 0.12); },
     shopBuy() { tone(740, 0.06, 'square', 0.12); tone(988, 0.1, 'triangle', 0.12, null, 0.06); },
+    /* Boss 战音效：吐弹 / 炸弹命中 Boss / Boss 被击败 */
+    spit() { tone(520, 0.08, 'square', 0.11, 240); noise(0.05, 0.08, 2200); },
+    bossHit() { tone(130, 0.13, 'square', 0.17, 65); noise(0.1, 0.2, 800); },
+    bossDie() { noise(0.5, 0.42, 1200); tone(90, 0.6, 'sawtooth', 0.3, 30); tone(180, 0.42, 'square', 0.2, 55, 0.12); tone(60, 0.7, 'sine', 0.4, 24, 0.2); },
     /* 同类音效去抖动：短时间重复触发时跳过 */
     _lastAt: {},
     throttled(name, gap) {

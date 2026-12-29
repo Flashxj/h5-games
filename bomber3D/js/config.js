@@ -164,3 +164,34 @@ const ENEMY_WEIGHT_MIN    = 2;   // 权重下限：已解锁种类始终会出�
 /* 出生安全（level.js 出生角验证用）：开局角点放火力 1 的炸弹，
    火焰覆盖角点 + L 形两邻格，逃生格保证 L 形外有安全落脚点 */
 const SPAWN_SAFE_AREA = 4;       // 出生角连通空地下限（L 形 3 格 + 逃生格）
+
+/* ================= Boss 关（每 BOSS_EVERY 关一个 Boss，level.js buildBoss 专属竞技场） =================
+   进度解锁：打过第 N 关才解锁第 N+1 关（localStorage 持久化，见 game.js loadProgress/saveProgress）；
+   Boss 逻辑 2×2 格占地，血量靠炸弹消耗（每次爆炸扣 1 血），吐子弹攻击（钢柱挡弹、软砖被炸开）；
+   超时不刷 Pontan，改 Boss 狂暴（移速与吐弹冷却下降） */
+const BOSS_EVERY        = 5;     // Boss 关周期：关卡数为 BOSS_EVERY 的倍数即 Boss 关
+const BOSS_HP_BASE      = 6;     // 首个 Boss 关（第 5 关）血量：每次炸弹爆炸扣 1 血
+const BOSS_HP_GROWTH    = 2;     // 每轮（每 BOSS_EVERY 关）血量增量
+const BOSS_SIZE         = 2;     // Boss 占地（格）：逻辑碰撞盒占 BOSS_SIZE × BOSS_SIZE 格
+const BOSS_SPEED        = 1.05;  // Boss 移动速度（格/秒）
+const BOSS_ENRAGE_SPEED = 1.55;  // 狂暴（超时）后移动速度
+const BOSS_FIRE_FIRST   = 1.6;   // 开局首发子弹延迟（秒）：给玩家进场缓冲
+const BOSS_FIRE_CD      = 1.7;   // 常规吐弹冷却（秒）
+const BOSS_ENRAGE_CD    = 0.75;  // 狂暴后吐弹冷却（秒）
+const BOSS_BULLET_SPEED = 4.2;   // 子弹飞行速度（格/秒）：快过走慢、慢于冲刺，可躲
+const BOSS_BULLET_R     = 0.14;  // 子弹碰撞半径（格）
+const BOSS_BULLET_LIFE  = 6;     // 子弹存活上限（秒）：防无限滞留
+const BOSS_MAX_BULLETS  = 8;     // 同屏子弹上限
+const BOSS_SCORE        = 5000;  // 击破首个 Boss 得分
+const BOSS_SCORE_GROWTH = 2500;  // 每轮击破得分增量
+const BOSS_BAR_Y        = 2.35;  // Boss 头顶血条挂点高度（巨型模型约 2 格高）
+const PROGRESS_KEY      = 'bomber3d.progress.v1';   // 通关进度存档键（localStorage，try/catch 容错）
+
+/** 是否 Boss 关（BOSS_EVERY 的倍数） */
+function isBossLevel(levelNo) { return levelNo % BOSS_EVERY === 0; }
+
+/** Boss 轮次（第 5 关 = 1、第 10 关 = 2 …） */
+function bossTierOf(levelNo) { return Math.max(1, Math.round(levelNo / BOSS_EVERY)); }
+
+/** Boss 血量：基础 + 每轮增量 */
+function bossHpFor(levelNo) { return BOSS_HP_BASE + (bossTierOf(levelNo) - 1) * BOSS_HP_GROWTH; }

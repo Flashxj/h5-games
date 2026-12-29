@@ -537,6 +537,8 @@ const Scene3D = (() => {
     const enemyPool = new Map();
     const bombPool = new Map();
     const puPool = new Map();
+    const bossPool = new Map();     // key → mesh（每关一只 Boss，按实体键复用）
+    const bulletPool = new Map();   // 下标 → mesh（子弹按槽位复用，免随实体增长）
     let exitMesh = null;
 
     let idSeq = 1;
@@ -550,6 +552,8 @@ const Scene3D = (() => {
     let pendingBombs = [];
     let pendingPowerups = [];
     let pendingFlames = [];
+    let pendingBullets = [];
+    let pendingBoss = null;
     let pendingExit = null;
     const exitPending = { tx: 0, ty: 0, ready: false };   // 出口复用对象（免每帧新建）
 
@@ -559,11 +563,14 @@ const Scene3D = (() => {
       pendingBombs.length = 0;
       pendingPowerups.length = 0;
       pendingFlames.length = 0;
+      pendingBullets.length = 0;
+      pendingBoss = null;
       pendingExit = null;
       playerPool.forEach(m => { m.userData._active = false; });
       enemyPool.forEach(m => { m.userData._active = false; });
       bombPool.forEach(m => { m.userData._active = false; });
       puPool.forEach(m => { m.userData._active = false; });
+      bossPool.forEach(m => { m.userData._active = false; });
       hud.clearBars();   // 本帧再按存活玩家重新挂血条
     }
 
@@ -736,6 +743,91 @@ const Scene3D = (() => {
       }
       enemyPool.forEach((mesh) => {
         if (!mesh.userData._active) mesh.visible = false;
+      });
+
+      // Boss（巨型 2×2：中心渲染 + 头顶宽血条 + 行走摆动 + 冻结/狂暴变色 + 死亡收缩下沉）
+      if (pendingBoss) {
+        const ent = pendingBoss;
+        const key = entKey(ent);
+        let mesh = bossPool.get(key);
+        const tier = ent.tier || 1;
+        if (!mesh || mesh.userData.tier !== tier) {
+          if (mesh) disposeMesh(mesh);
+          mesh = Bombers3D.makeBossMesh(tier);
+          mesh.userData.tier = tier;
+          entityRoot.add(mesh);
+          bossPool.set(key, mesh);
+        }
+        mesh.userData._active = true;
+        const cx = ent.x + BOSS_SIZE / 2, cz = ent.y + BOSS_SIZE / 2;
+        if (!ent.alive) {
+          // 死亡动画：收缩 + 下沉，播完隐藏
+          const dt2 = Math.min(ent.dieT / 0.9, 1);
+          mesh.visible = dt2 < 1;
+          const s = Math.max(0.05, 1 - dt2);
+          mesh.scale.set(s, s, s);
+          mesh.position.set(cx, -dt2 * 0.5, cz);
+          hud.hideBar(key);
+        } else {
+          mesh.scale.set(1, 1, 1);
+          mesh.rotation.y = Bombers3D.yawFromDir(ent.dir);
+          const step = ent.moving ? Math.sin(animT * 7) * 0.12 : 0;
+          if (mesh.userData.footL) mesh.userData.footL.position.z = 0.08 + step;
+          if (mesh.userData.footR) mesh.userData.footR.position.z = 0.08 - step;
+          if (mesh.userData.handL) mesh.userData.handL.position.z = mesh.userData.handLz - step * 0.5;
+          if (mesh.userData.handR) mesh.userData.handR.position.z = mesh.userData.handRz + step * 0.5;
+          mesh.position.set(cx, ent.moving ? Math.abs(Math.sin(animT * 7)) * 0.05 : 0, cz);
+          // 头顶宽血条（Boss 专用样式）
+          hud.syncBar(key, mesh, ent.maxHp > 0 ? ent.hp / ent.maxHp : 1, BOSS_BAR_Y, 'hp-bar hp-boss');
+          // 冻结：偏蓝色调；狂暴：红色发光脉动（冻结时不叠发光）
+          const frozen = !!ent._frozen;
+          if (mesh.userData._frozen !== frozen) {
+            mesh.userData._frozen = frozen;
+            const bm = mesh.userData.bodyMat;
+            if (bm) bm.color.setHex(frozen ? 0x88c8ff
+              : (mesh.userData.baseColor != null ? mesh.userData.baseColor : 0xc0392b));
+          }
+          const glowOn = !!ent.enraged && !frozen;
+          if (mesh.userData._enr !== glowOn) {
+            mesh.userData._enr = glowOn;
+            for (const m of (mesh.userData.flashMats || [])) m.emissive.setHex(glowOn ? 0x7a1010 : 0x000000);
+          }
+          if (glowOn) {
+            const gi = 0.5 + 0.4 * Math.sin(animT * 9);
+            for (const m of mesh.userData.flashMats) m.emissiveIntensity = gi;
+          }
+        }
+      }
+      bossPool.forEach((mesh) => {
+        if (!mesh.userData._active) mesh.visible = false;
+      });
+
+      // Boss 子弹（发光小球，按下标槽位复用；脉动闪烁）
+      for (let i = 0; i < pendingBullets.length; i++) {
+        const ent = pendingBullets[i];
+        let mesh = bulletPool.get(i);
+        if (!mesh) {
+          mesh = new THREE.Group();
+          const core = new THREE.Mesh(
+            new THREE.SphereGeometry(0.15, 12, 10),
+            new THREE.MeshBasicMaterial({ color: 0xffb02e })
+          );
+          const glow = new THREE.Mesh(
+            new THREE.SphereGeometry(0.24, 12, 10),
+            new THREE.MeshBasicMaterial({ color: 0xff6a10, transparent: true, opacity: 0.45 })
+          );
+          mesh.add(core);
+          mesh.add(glow);
+          entityRoot.add(mesh);
+          bulletPool.set(i, mesh);
+        }
+        mesh.visible = true;
+        mesh.position.set(ent.x, 0.55, ent.y);
+        const pulse = 1 + 0.18 * Math.sin(animT * 18 + i * 1.7);
+        mesh.scale.set(pulse, pulse, pulse);
+      }
+      bulletPool.forEach((mesh, i) => {
+        if (i >= pendingBullets.length) mesh.visible = false;
       });
 
       // 炸弹（脉动 + 火花闪烁；被踢滑行时按实时位置渲染）
@@ -941,6 +1033,11 @@ const Scene3D = (() => {
         e._frozen = opt && opt.frozen;
         pendingEnemies.push(e);
       },
+      drawBossEntity(e, opt) {
+        e._frozen = opt && opt.frozen;
+        pendingBoss = e;
+      },
+      drawBossBullet(bl) { pendingBullets.push(bl); },   // 直传逻辑实体（x/y 中心坐标）
       drawBombEntity(b) { pendingBombs.push(b); },
       drawFlame(f) { pendingFlames.push(f); },         // 直传逻辑实体，寿命比例由 flushFlames 算
       drawMenuBg(t) {

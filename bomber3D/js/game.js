@@ -42,9 +42,12 @@ let bombs = [];
 let flames = [];
 let droppedPowerups = [];
 let chainQueue = [];
+let boss = null;             // Boss 关实体（2×2 格占地，x/y 为左上角）；普通关为 null
+let bossBullets = [];        // Boss 子弹：{ x, y, vx, vy, t }（世界格坐标，中心点）
+let unlockedMax = 1;         // 已解锁到的最高关（= 最高通关数 + 1，localStorage 持久化）
 let keys = {};
 let titleIdx = 0;             // 标题/结算遮罩选中项：0 单人 · 1 双人
-let selLevel = 1;             // 标题/结算界面选定的起始关卡（1~MAX_LEVEL）
+let selLevel = 1;             // 标题/结算界面选定的起始关卡（1~min(MAX_LEVEL, unlockedMax)，过关解锁）
 let shopSel = [0, 0];         // 各玩家商店选中下标
 let gpSeen = 0;               // 已见手柄数（连接提示去重）
 let gpToastTimer = 0;
@@ -93,6 +96,10 @@ function tileOfPos(v) {
 }
 function allEnemiesDead() {
   return enemies.length > 0 && enemies.every(e => !e.alive);
+}
+/** 过关条件：Boss 关需击败 Boss，普通关需全灭敌人 */
+function levelCleared() {
+  return isBossLevel(game.levelNo) ? !!(boss && !boss.alive) : allEnemiesDead();
 }
 function aliveCount() {
   return enemies.filter(e => e.alive).length;
@@ -324,12 +331,30 @@ function spawnExtraEnemies(kind, want) {
   }
 }
 
+/* ---------------- 通关进度（选关解锁：打过第 N 关才能选第 N+1 关） ---------------- */
+/** 读取进度存档：unlockedMax = 可达最高关；读取失败（隐私模式等）保持默认 1 */
+function loadProgress() {
+  try {
+    const raw = localStorage.getItem(PROGRESS_KEY);
+    const n = raw ? parseInt(raw, 10) : 0;
+    if (n >= 1) unlockedMax = n;
+  } catch (e) { /* 存储不可用：忽略，仅本次会话内解锁 */ }
+  if (selLevel > unlockedMax) selLevel = unlockedMax;
+}
+/** 写入进度存档（过关即时调用） */
+function saveProgress() {
+  try { localStorage.setItem(PROGRESS_KEY, String(unlockedMax)); } catch (e) { /* 忽略 */ }
+}
+
 function loadLevel(newGame, keepRemote) {
-  Level.build();
+  const bossLevel = isBossLevel(game.levelNo);
+  if (bossLevel) Level.buildBoss();   // Boss 关：中央竞技场 + 钢柱环掩体
+  else Level.build();
   bombs = [];
   flames = [];
   droppedPowerups = [];
   chainQueue = [];
+  bossBullets = [];
   game.timeLeft = LEVEL_TIME;
   game.frenzy = false;
   game.freezeT = 0;
@@ -356,7 +381,13 @@ function loadLevel(newGame, keepRemote) {
     }
     players.push(p);
   }
-  enemies = spawnEnemies(game.levelNo);
+  if (bossLevel) {
+    enemies = [];          // Boss 关不刷小怪
+    boss = makeBoss(game.levelNo);
+  } else {
+    boss = null;
+    enemies = spawnEnemies(game.levelNo);
+  }
   syncScore();
   FX.reset && FX.reset();
 }
@@ -735,6 +766,7 @@ function onHazardBombed(tx, ty) {
       if (droppedPowerups[i].tx === tx && droppedPowerups[i].ty === ty)
         droppedPowerups.splice(i, 1);
   }
+  if (isBossLevel(game.levelNo)) return;   // Boss 关不刷怪（出口开局隐藏，只可能炸到道具）
   const kind = pickEnemyKind(Math.max(2, game.levelNo));
   spawnExtraEnemies(kind, MAX_ENEMIES - aliveCount());
 }
@@ -746,7 +778,15 @@ function explode(b) {
   Sfx.boom();
   FX.shake && FX.shake(4, 16);
   FX.explosion && FX.explosion(ox + 0.5, oy + 0.5, false, '#ffb02e');
-  addFlame(ox, oy, b.ownerId);  onHazardBombed(ox, oy);
+  /* 本次爆炸新产生的火焰格（整数键 ty*COLS+tx）：Boss 伤害只认新火焰，
+     避免余焰持续灼烧导致一次爆炸连扣多血 */
+  const newFlames = [];
+  const addF = (tx, ty) => {
+    addFlame(tx, ty, b.ownerId);
+    newFlames.push(ty * COLS + tx);
+    onHazardBombed(tx, ty);
+  };
+  addF(ox, oy);
   const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   for (const [dx, dy] of dirs) {
     for (let s = 1; s <= b.range; s++) {
@@ -754,8 +794,7 @@ function explode(b) {
       if (tx < 0 || ty < 0 || tx >= COLS || ty >= ROWS) break;
       const c = Level.cell(tx, ty);
       if (c === CELL.HARD) break;
-      addFlame(tx, ty, b.ownerId);
-      onHazardBombed(tx, ty);
+      addF(tx, ty);
       if (c === CELL.BRICK) {
         breakBrick(tx, ty, true, b.ownerId);
         if (!b.pierce) break;
@@ -766,6 +805,10 @@ function explode(b) {
         chainQueue.push(hb);
       }
     }
+  }
+  // Boss 伤害：每次爆炸固定扣 1 血（仅 Boss 关）
+  if (boss && boss.alive && isBossLevel(game.levelNo) && flamesHitBoss(newFlames)) {
+    damageBoss(b.ownerId);
   }
   const ix = bombs.indexOf(b);
   if (ix >= 0) bombs.splice(ix, 1);
@@ -909,6 +952,219 @@ function enemyTouchPlayer() {
   }
 }
 
+/* ---------------- Boss（Boss 关专属：每 BOSS_EVERY 关一个） ----------------
+   体型巨大（逻辑 2×2 格）、头顶血条、炸弹每次爆炸扣 1 血、直线吐子弹攻击；
+   超时不刷 Pontan，改狂暴（移速与吐弹冷却下降）。见 config.js BOSS_* 常量 */
+
+/** Boss 实体：x/y 为左上角（格坐标），碰撞盒占 BOSS_SIZE × BOSS_SIZE 格 */
+function makeBoss(levelNo) {
+  const tier = bossTierOf(levelNo);
+  const maxHp = bossHpFor(levelNo);
+  // 出生在内场中心（2×2 左上角）：buildBoss 保证内场全空
+  const bx = Math.floor(COLS / 2) - Math.floor(BOSS_SIZE / 2);
+  const by = Math.floor(ROWS / 2) - Math.floor(BOSS_SIZE / 2);
+  return {
+    x: bx * TILE, y: by * TILE,
+    tx: bx, ty: by,
+    dir: 1, moving: false,
+    alive: true, dieT: 0,
+    hp: maxHp, maxHp,
+    tier,
+    score: BOSS_SCORE + (tier - 1) * BOSS_SCORE_GROWTH,
+    speed: BOSS_SPEED,
+    fireT: BOSS_FIRE_FIRST,   // 首发延迟：给玩家进场缓冲
+    enraged: false,
+    t: Math.random() * 10,
+  };
+}
+
+/** Boss 的 2×2 碰撞盒（内缩）能否落在 (x, y)：覆盖格全为空地且无炸弹 */
+function bossBlocked(x, y) {
+  const x0 = Math.floor(x + HB_INSET);
+  const x1 = Math.floor(x + BOSS_SIZE - HB_INSET - 0.01);
+  const y0 = Math.floor(y + HB_INSET);
+  const y1 = Math.floor(y + BOSS_SIZE - HB_INSET - 0.01);
+  for (let ty = y0; ty <= y1; ty++) {
+    for (let tx = x0; tx <= x1; tx++) {
+      if (Level.cell(tx, ty) !== CELL.FLOOR) return true;
+      // 热路径禁闭包：平铺 for 代替 bombs.some（Boss 每 tick 移动判定都走这里）
+      for (let i = 0; i < bombs.length; i++) {
+        if (bombs[i].tx === tx && bombs[i].ty === ty) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Boss 移动：缓慢追最近玩家（优先差值大的轴，被挡试另一轴），卡住时随机游走 */
+function updateBossMove(b, dt) {
+  const target = nearestAlivePlayer(b);
+  const sp = (b.enraged ? BOSS_ENRAGE_SPEED : BOSS_SPEED) * dt;
+  let moved = false;
+  if (target) {
+    const dcx = target.x + TILE / 2 - (b.x + BOSS_SIZE / 2);
+    const dcy = target.y + TILE / 2 - (b.y + BOSS_SIZE / 2);
+    const tryX = Math.sign(dcx), tryY = Math.sign(dcy);
+    const xFirst = Math.abs(dcx) >= Math.abs(dcy);
+    const order = xFirst ? [[tryX, 0], [0, tryY]] : [[0, tryY], [tryX, 0]];
+    for (const [mx, my] of order) {
+      if (!mx && !my) continue;
+      const nx = b.x + mx * sp, ny = b.y + my * sp;
+      if (!bossBlocked(nx, ny)) {
+        b.x = nx; b.y = ny; moved = true;
+        if (mx) b.dir = mx > 0 ? 0 : 2;
+        else b.dir = my > 0 ? 1 : 3;
+        break;
+      }
+    }
+  }
+  if (!moved && Math.random() < dt * 1.5) {
+    // 卡住（如被炸弹围住）：随机方向游走
+    const d = Math.floor(Math.random() * 4);
+    const nx = b.x + DX[d] * sp, ny = b.y + DY[d] * sp;
+    if (!bossBlocked(nx, ny)) { b.x = nx; b.y = ny; b.dir = d; moved = true; }
+  }
+  b.moving = moved;
+  b.tx = Math.floor(b.x);
+  b.ty = Math.floor(b.y);
+}
+
+/** Boss 吐弹：朝最近玩家直线飞行（钢柱挡弹、软砖被炸开、火焰可摧毁） */
+function updateBossFire(b, dt) {
+  b.fireT -= dt;
+  if (b.fireT > 0) return;
+  b.fireT = b.enraged ? BOSS_ENRAGE_CD : BOSS_FIRE_CD;
+  if (bossBullets.length >= BOSS_MAX_BULLETS) return;
+  const p = nearestAlivePlayer(b);
+  if (!p) return;
+  const cx = b.x + BOSS_SIZE / 2, cy = b.y + BOSS_SIZE / 2;
+  let dx = p.x + TILE / 2 - cx, dy = p.y + TILE / 2 - cy;
+  const len = Math.hypot(dx, dy) || 1;
+  dx /= len; dy /= len;
+  bossBullets.push({ x: cx, y: cy, vx: dx * BOSS_BULLET_SPEED, vy: dy * BOSS_BULLET_SPEED, t: 0 });
+  Sfx.spit();
+  FX.sparks && FX.sparks(cx, cy, 4, '#ff9a5a', 0.04);
+}
+
+/** 子弹逐 tick：出界/撞钢柱消失，撞软砖炸开开路，命中玩家扣血，遇火焰被摧毁 */
+function updateBossBullets(dt) {
+  const r = BOSS_BULLET_R;
+  for (let i = bossBullets.length - 1; i >= 0; i--) {
+    const bl = bossBullets[i];
+    bl.t += dt;
+    bl.x += bl.vx * dt;
+    bl.y += bl.vy * dt;
+    if (bl.t > BOSS_BULLET_LIFE || bl.x < 0 || bl.y < 0 || bl.x >= COLS || bl.y >= ROWS) {
+      bossBullets.splice(i, 1);
+      continue;
+    }
+    const tx = Math.floor(bl.x), ty = Math.floor(bl.y);
+    const c = Level.cell(tx, ty);
+    if (c === CELL.HARD) {
+      FX.sparks && FX.sparks(bl.x, bl.y, 4, '#cfd6e4', 0.05);
+      bossBullets.splice(i, 1);
+      continue;
+    }
+    if (c === CELL.BRICK) {
+      breakBrick(tx, ty, false, 0);   // 子弹炸开软砖（不计分）
+      bossBullets.splice(i, 1);
+      continue;
+    }
+    if (flames.some(f => f.tx === tx && f.ty === ty)) {
+      FX.sparks && FX.sparks(bl.x, bl.y, 4, '#ffb02e', 0.05);
+      bossBullets.splice(i, 1);
+      continue;
+    }
+    // 命中玩家：只打无保护玩家（无敌/星星帧中子弹穿过不打）
+    let hit = false;
+    for (const p of players) {
+      if (!p.alive || p.invuln > 0 || p.starT > 0) continue;
+      const ph = hitbox(p.x, p.y);
+      if (bl.x + r > ph.x && bl.x - r < ph.x + ph.w && bl.y + r > ph.y && bl.y - r < ph.y + ph.h) {
+        hurtPlayer(p);
+        hit = true;
+        break;
+      }
+    }
+    if (hit) bossBullets.splice(i, 1);
+  }
+}
+
+/** Boss 身体接触：重叠的每个玩家各扣 1 格血（星星不反杀 Boss，只免疫接触；
+    与 enemyTouchPlayer 同语义：逐玩家判定，不因第一人受伤而跳过其余） */
+function bossTouchPlayer() {
+  if (!boss || !boss.alive) return;
+  const bh = {
+    x: boss.x + HB_INSET, y: boss.y + HB_INSET,
+    w: BOSS_SIZE - HB_INSET * 2, h: BOSS_SIZE - HB_INSET * 2,
+  };
+  for (const p of players) {
+    if (!p.alive || p.invuln > 0 || p.starT > 0) continue;
+    if (rectsOverlap(hitbox(p.x, p.y), bh)) hurtPlayer(p);
+  }
+}
+
+/** 本次爆炸新火焰格（整数键 ty*COLS+tx 数组）是否覆盖 Boss 碰撞盒 */
+function flamesHitBoss(cells) {
+  if (!boss || !boss.alive) return false;
+  const x0 = boss.x + HB_INSET, x1 = boss.x + BOSS_SIZE - HB_INSET;
+  const y0 = boss.y + HB_INSET, y1 = boss.y + BOSS_SIZE - HB_INSET;
+  for (let i = 0; i < cells.length; i++) {
+    const k = cells[i];
+    const tx = k % COLS, ty = (k - tx) / COLS;
+    if (tx + TILE > x0 && tx < x1 && ty + TILE > y0 && ty < y1) return true;
+  }
+  return false;
+}
+
+/** Boss 受击：每次爆炸固定扣 1 血（踢弹 / 穿刺弹 / 遥控引爆同算一次） */
+function damageBoss(ownerId) {
+  if (!boss || !boss.alive) return;
+  boss.hp -= 1;
+  Sfx.bossHit();
+  const cx = boss.x + BOSS_SIZE / 2, cy = boss.y + BOSS_SIZE / 2;
+  FX.hit && FX.hit(cx, cy);
+  toast('-1', cx, boss.y, '#ff9a5a');
+  if (boss.hp <= 0) killBoss(ownerId);
+}
+
+/** Boss 被击败：大爆炸 + 加分 + 出口门在 Boss 位置显形 + 清屏子弹 */
+function killBoss(ownerId) {
+  if (!boss || !boss.alive) return;
+  boss.alive = false;
+  boss.hp = 0;
+  boss.dieT = 0;
+  bossBullets.length = 0;
+  const sc = boss.score;
+  addScore(ownerId == null ? 0 : ownerId, sc);
+  Sfx.bossDie();
+  FX.shake && FX.shake(6, 26);
+  const cx = boss.x + BOSS_SIZE / 2, cy = boss.y + BOSS_SIZE / 2;
+  FX.explosion && FX.explosion(cx, cy, true, '#ff8a5a');
+  FX.explosion && FX.explosion(cx - 0.6, cy - 0.4, false, '#ffb02e');
+  FX.explosion && FX.explosion(cx + 0.6, cy + 0.4, false, '#ffe873');
+  FX.ring && FX.ring(cx, cy, 2.4);
+  toast('+' + sc, cx, boss.y, '#ffe873');
+  // 出口门显形：取 Boss 2×2 占地中靠地图中心的格（必为空地）
+  const ex = Math.floor(boss.x) + BOSS_SIZE - 1;
+  const ey = Math.floor(boss.y) + BOSS_SIZE - 1;
+  Level.setExit(ex, ey, true);
+  Sfx.reveal();
+  toast('出口显形！', ex + 0.5, ey, '#7ee0ff');
+}
+
+/** Boss 关超时：狂暴（移速 + 吐弹加速），不刷 Pontan */
+function triggerBossEnrage() {
+  if (game.frenzy) return;
+  game.frenzy = true;
+  game.timeLeft = 0;
+  if (boss && boss.alive) {
+    boss.enraged = true;
+    toast('Boss 狂暴！', COLS / 2, ROWS / 2 - 1, '#ff6b6b');
+  }
+  Sfx.frenzy();
+}
+
 /* ---------------- 道具 ---------------- */
 function applyPowerup(p, type, tx, ty, opt) {
   const noScore = !!(opt && opt.noScore);   // 使用携带道具：不加拾取分（音效照常）
@@ -1002,7 +1258,7 @@ function useCarriedItem(p) {
 }
 
 function checkExit() {
-  if (!allEnemiesDead()) return;
+  if (!levelCleared()) return;
   const ex = Level.exit();
   if (!ex.revealed) return;
   for (const p of alivePlayers()) {
@@ -1070,7 +1326,11 @@ function update(dt) {
 
   if (!game.frenzy) {
     game.timeLeft -= dt;
-    if (game.timeLeft <= 0) triggerFrenzy();
+    if (game.timeLeft <= 0) {
+      // Boss 关超时改 Boss 狂暴，普通关照常刷 Pontan
+      if (isBossLevel(game.levelNo)) triggerBossEnrage();
+      else triggerFrenzy();
+    }
   }
   if (game.freezeT > 0) game.freezeT -= dt;
 
@@ -1114,6 +1374,21 @@ function update(dt) {
   enemyTouchPlayer();
   if (game.state !== 'playing') return;
 
+  /* Boss：移动 + 吐弹（时钟冻结停摆）/ 死亡动画 / 子弹 / 身体接触 */
+  if (boss) {
+    if (boss.alive) {
+      if (game.freezeT <= 0) {
+        updateBossMove(boss, dt);
+        updateBossFire(boss, dt);
+      }
+    } else if (boss.dieT < 5) {
+      boss.dieT += dt;
+    }
+    updateBossBullets(dt);
+    bossTouchPlayer();
+    if (game.state !== 'playing') return;
+  }
+
   checkPickup();
   checkExit();
 }
@@ -1121,7 +1396,13 @@ function update(dt) {
 function updateClear(dt) {
   game.clearT += dt;
   if (game.clearT > 2.4) {
+    const cleared = game.levelNo;
     game.levelNo++;
+    // 过关解锁：最高通关数 + 1 成为新的选关上限（持久化存档）
+    if (cleared + 1 > unlockedMax) {
+      unlockedMax = cleared + 1;
+      saveProgress();
+    }
     // 过关：出局玩家若已有补命，新关重生
     for (const p of players) {
       if (!p.alive && p.lives > 0) p.alive = true;
@@ -1150,7 +1431,7 @@ function render() {
   if (Render.beginFrame) Render.beginFrame(off);
 
   const ex = Level.exit();
-  if (Render.drawExit) Render.drawExit(ex.tx, ex.ty, ex.revealed, allEnemiesDead(), t);
+  if (Render.drawExit) Render.drawExit(ex.tx, ex.ty, ex.revealed, levelCleared(), t);
 
   if (Render.drawPowerup) {
     for (const d of droppedPowerups) Render.drawPowerup(d);
@@ -1158,6 +1439,10 @@ function render() {
   const opt = game.freezeT > 0 ? RENDER_OPT_FROZEN : RENDER_OPT_LIVE;
   if (Render.drawEnemyEntity) {
     for (const e of enemies) Render.drawEnemyEntity(e, opt, t);
+  }
+  if (Render.drawBossEntity && boss) Render.drawBossEntity(boss, opt, t);
+  if (Render.drawBossBullet) {
+    for (const bl of bossBullets) Render.drawBossBullet(bl, t);
   }
   if (Render.drawBombEntity) {
     for (const b of bombs) Render.drawBombEntity(b, t);
@@ -1260,7 +1545,7 @@ function updateHud() {
   $('score').textContent = game.mode === '2p' && p1 && p2
     ? String(p1.score + p2.score)
     : String(p1 ? p1.score : game.score);
-  $('level').textContent = game.levelNo;
+  $('level').textContent = isBossLevel(game.levelNo) ? game.levelNo + '👹' : String(game.levelNo);
   const timeEl = $('time');
   if (timeEl) {
     timeEl.textContent = tLeft;
@@ -1337,13 +1622,17 @@ function activateTitle() {
   startGame(titleIdx === 1 ? '2p' : '1p');
 }
 
-/* 起始关卡选择（标题/结算界面：↑/↓ 或 W/S、手柄十字键上下、◀ ▶ 按钮） */
+/* 起始关卡选择（标题/结算界面：↑/↓ 或 W/S、手柄十字键上下、◀ ▶ 按钮）。
+   只能选已解锁的关卡：上限 = min(MAX_LEVEL, unlockedMax)，过关即时解锁下一关 */
 function updateLevelLabel() {
   const numEl = $('lv-num');
   if (numEl) numEl.textContent = selLevel;
+  const maxEl = $('lv-max');
+  if (maxEl) maxEl.textContent = '已解锁至第 ' + Math.min(MAX_LEVEL, unlockedMax) + ' 关';
 }
 function changeLevel(delta) {
-  const v = Math.max(1, Math.min(MAX_LEVEL, selLevel + delta));
+  const cap = Math.min(MAX_LEVEL, unlockedMax);
+  const v = Math.max(1, Math.min(cap, selLevel + delta));
   if (v === selLevel) return;
   selLevel = v;
   updateLevelLabel();
@@ -1368,8 +1657,8 @@ function showOverlay(kind) {
       '</div>' +
       '道具：B炸弹 F火力 S移速 R遥控 W穿墙 P穿弹 V防火 C时钟 H血包 L生命<br>' +
       '奖励：K拳套(踢弹) X穿刺弹 ★无敌星 G金币 · 每命 3 格血<br>' +
-      '<strong>↑/↓ 选择起始关卡</strong> · 商店最多带 ' + MAX_CARRY_ITEMS + ' 件道具，战斗中再用<br>' +
-      '每关开战前用自己的得分补给 · 消灭全部敌人后踩<strong>出口门</strong>过关 · <strong>M</strong> 静音';
+      '<strong>↑/↓ 选择起始关卡</strong>（打过才能选下一关）· 每 ' + BOSS_EVERY + ' 关一个 <strong>Boss 关</strong>：巨型怪吐子弹，用炸弹耗光它的血条<br>' +
+      '商店最多带 ' + MAX_CARRY_ITEMS + ' 件道具，战斗中再用 · 消灭全部敌人后踩<strong>出口门</strong>过关 · <strong>M</strong> 静音';
     ovBtn.textContent = '单人游戏';
     if (dual) {
       dual.style.display = '';
@@ -1633,7 +1922,8 @@ function startGame(mode) {
   Sfx.start();
   game.mode = mode === '2p' ? '2p' : '1p';
   game.score = 0;
-  game.levelNo = selLevel;   // 从选定的起始关卡开始
+  // 从选定的起始关卡开始（防御钳制：不得超过已解锁上限）
+  game.levelNo = Math.max(1, Math.min(Math.min(MAX_LEVEL, unlockedMax), selLevel));
   loadLevel(true);
   hideOverlay();
   openShop();
@@ -1983,6 +2273,7 @@ function init() {
     GamepadInput.init({ onChange: onGamepadChange });
     refreshGamepadUi(0);
   }
+  loadProgress();   // 读取通关进度（选关解锁上限）
   loadLevel(true);
   game.state = 'title';
   showOverlay('title');
@@ -2011,6 +2302,16 @@ const Game = {
     get keys() { return keys; },
     get titleIdx() { return titleIdx; },
     get selLevel() { return selLevel; },
+    get boss() { return boss; },
+    get bossBullets() { return bossBullets; },
+    get unlockedMax() { return unlockedMax; },
+    setUnlocked(n) {
+      unlockedMax = Math.max(1, n | 0);
+      if (selLevel > unlockedMax) selLevel = unlockedMax;
+      updateLevelLabel();
+    },
+    damageBoss,
+    triggerBossEnrage,
     get gamepads() { return typeof GamepadInput !== "undefined" ? GamepadInput.status() : { count: 0 }; },
     placeBomb,
     detonateRemote,

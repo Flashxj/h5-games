@@ -3,7 +3,9 @@
 ## 项目简介
 
 用 **Three.js** 重绘的立体炸弹人：玩法与 2D 版 `bomber/` 同构并扩展（单人 / 双人
-合作、双手柄、**起始关卡选择（1~50）**、**携带道具栏（每人最多 2 件，战斗中手动使用）**、
+合作、双手柄、**起始关卡选择（1~50，过关解锁：打过第 N 关才能选第 N+1 关，进度存
+localStorage `bomber3d.progress.v1`）**、**每 5 关一个 Boss 战（2×2 巨型怪 + 血条 + 吐子弹 +
+专属竞技场）**、**携带道具栏（每人最多 2 件，战斗中手动使用）**、
 8 种敌人、14 种道具、**每命 3 格血 + 头顶血条 + 血包**、**双人借命**、遥控炸弹、拳套踢弹、穿刺弹、无敌星星、出口门过关、
 200 秒限时 + 超时狂暴），俯视斜角 3D
 战场 + **拉近铺满取景相机**（对齐 tank3D：左右与远端墙留在画面内，近端墙贴住下沿，
@@ -33,15 +35,15 @@ bomber3D/
 ├── smoke-test.js       # node smoke-test.js（WebGL 无头环境用桩替代）
 ├── AGENTS.md / README.md
 └── js/
-    ├── config.js       # 全局常量（格/秒单位）/ 道具池 / 敌人表（8 种）
-    ├── audio.js        # WebAudio 合成音效 + BGM（与 2D 版同曲）
-    ├── level.js        # Level 模块：地图生成 / 砖下道具 / 出口门（与 2D 版同构）+ 出生角安全验证
+    ├── config.js       # 全局常量（格/秒单位）/ 道具池 / 敌人表（8 种）/ Boss 参数（BOSS_*）/ 进度存档键
+    ├── audio.js        # WebAudio 合成音效 + BGM（与 2D 版同曲；含 Boss 吐弹/受击/被击败）
+    ├── level.js        # Level 模块：地图生成 / 砖下道具 / 出口门（与 2D 版同构）+ 出生角安全验证 + Boss 竞技场 buildBoss
     ├── levelmap.js     # 地图快照（Level → 数组，供渲染层拉取）
     ├── gamepad.js      # 手柄：纯轮询 / 双手柄槽位 / 菜单导航 / 震动
-    ├── game.js         # 主逻辑：状态机 / 双人 / 敌人 AI / 道具 / 固定时间步 → Game
-    ├── bombers3d.js    # 程序化模型（Bombers3D）
+    ├── game.js         # 主逻辑：状态机 / 双人 / 敌人 AI / Boss 与子弹 / 道具 / 进度存档 / 固定时间步 → Game
+    ├── bombers3d.js    # 程序化模型（Bombers3D：玩家 / 敌人 / Boss / 炸弹 / 道具 / 出口门）
     ├── effects3d.js    # 3D 粒子 / 震屏 / 浮字（Effects3D）
-    ├── hud3d.js        # 世界坐标投影浮字 / 头顶血条（Hud3D）
+    ├── hud3d.js        # 世界坐标投影浮字 / 头顶血条（玩家 + Boss 宽血条，Hud3D）
     ├── scene.js        # Three 场景 / 地形 / Render API → window.Render / window.FX
     └── main.js         # 启动入口 boot()
 ```
@@ -76,9 +78,29 @@ steps < 6)`，超限 `acc = 0` 防堆积）。与 tank3D 一致；2D 版的 dt �
 
 `title（含起始关卡选择）→ shop → playing ⇄ paused → over / clear → shop → 下一关`。
 
-- **起始关卡选择**：标题 / 结算遮罩常驻「起始关卡 ◀ N ▶」行（`#ov-level`，`selLevel` 模块变量，
-  上限 `MAX_LEVEL`）。键盘 ↑/↓ 或 W/S、手柄十字键上下、◀ ▶ 按钮调节；←/→ 仍选单人/双人。
-  `startGame` 从 `selLevel` 开局，Game Over 后「再来一局」沿用所选关卡。
+- **起始关卡选择（带解锁锁）**：标题 / 结算遮罩常驻「起始关卡 ◀ N ▶」行（`#ov-level`，`selLevel` 模块变量，
+  旁边 `#lv-max` 显示已解锁上限）。**只能选已解锁的关卡**：上限 = `min(MAX_LEVEL, unlockedMax)`，
+  `unlockedMax` = 最高通关数 + 1，过关即时写 localStorage（`PROGRESS_KEY`，try/catch 容错，
+  `loadProgress`/`saveProgress`；测试可用 `Game.debug().setUnlocked(n)` 注入）。
+  键盘 ↑/↓ 或 W/S、手柄十字键上下、◀ ▶ 按钮调节；←/→ 仍选单人/双人。
+  `startGame` 从 `selLevel` 开局（防御钳制不超解锁上限），Game Over 后「再来一局」沿用所选关卡。
+- **Boss 关（每 `BOSS_EVERY`=5 关一个，`isBossLevel(n)` 判定）**：
+  - **场地**：`level.js buildBoss()` 生成专属竞技场——中央掏空为开阔内场（7..13 × 4..8 全空），
+    四周环形钢柱掩体（环框 x∈[6, COLS-7] × y∈[3, ROWS-4]，每边中央留 3 格宽缺口供 2×2 Boss 出入），
+    外圈随机软砖藏道具（4~5 个）；**出口门开局隐藏于内场中心，击败 Boss 后在 Boss 位置显形**
+    （`killBoss` → `Level.setExit`）；出生角安全验证与普通关同一套
+  - **Boss 实体**（`game.js`，模块变量 `boss`）：逻辑 **2×2 格**占地（`BOSS_SIZE`，x/y 为左上角），
+    血量 `bossHpFor(levelNo)` = 6 + 2×(轮次-1)，**每次炸弹爆炸扣 1 血**——`explode()` 收集本次新火焰格
+    （整数键数组）经 `flamesHitBoss` 判定，余焰不连扣；踢弹/穿刺弹/遥控引爆同算一次。
+    缓慢追击最近玩家（`updateBossMove`，2×2 碰撞盒 `bossBlocked`，卡住随机游走）；
+    身体接触扣玩家 1 格血（星星只免疫、**不反杀**）；时钟冻结停摆（移动+吐弹）
+  - **吐子弹**（`bossBullets`，`updateBossFire`/`updateBossBullets`）：朝最近玩家直线飞行，
+    撞钢柱消失、**炸开软砖**（`breakBrick` 不计分）、遇火焰被摧毁、命中无保护玩家扣 1 格血
+    （无敌/星星帧穿过）；冷却 `BOSS_FIRE_CD`，同屏上限 `BOSS_MAX_BULLETS`
+  - **超时狂暴**：Boss 关不刷 Pontan——`triggerBossEnrage`（移速 `BOSS_ENRAGE_SPEED` + 吐弹冷却
+    `BOSS_ENRAGE_CD`，红色发光脉动）；`onHazardBombed` 在 Boss 关不刷怪
+  - **过关**：`levelCleared()`（Boss 关 = Boss 已死，普通关 = 全灭）驱动踩门判定；
+    击败加分 `BOSS_SCORE + 2500×(轮次-1)`，头顶宽血条（`Hud3D.syncBar` 第 5 参传 `hp-bar hp-boss` 样式）
 - **关前商店 + 携带道具栏**：每关开战前进入 `shop`。双人各记各的得分，用自己的分购买；
   **购买不再立即生效**，道具放入每人携带栏 `p.items`（容量 `MAX_CARRY_ITEMS = 2`，满栏 / 重复携带 /
   满级 / 已有特技拒买）。战斗中按使用键依次生效（`useCarriedItem`）：P1 `E`、P2 `R`、手柄 LB/LT、
@@ -112,6 +134,7 @@ steps < 6)`，超限 `acc = 0` 防堆积）。与 tank3D 一致；2D 版的 dt �
   有命的玩家不走借命（等自动重生）。HUD 状态文字显示「按 E/R 借命」提示，键盘 / 手柄 / 触屏
   三条输入链路都接了该分支（`onKeyDown` / `samplePadActions` / 触屏 `t-item`）
 - 消灭全部敌人后踩出口过关；炸出口/道具刷怪（上限 MAX_ENEMIES=12）；超时刷 9 只 Pontan
+  ——**Boss 关例外**：过关条件 = 击败 Boss（`levelCleared()`）、不刷怪、超时改狂暴（见上文 Boss 关）
 - 敌人 8 种（ballom/onil/dahl/minvo/ovapi/kondoria/pass/pontan），`chase` 概率追击、
   `through` 穿软砖；**速度按种类固定（`ENEMY.speed`），关卡不加速**——难度递进 = 编成变化 +
   数量增加：`pickEnemyKind` 按 `config.js` 的 `ENEMY_UNLOCK_LV / ENEMY_WEIGHT /
@@ -126,6 +149,9 @@ steps < 6)`，超限 `acc = 0` 防堆积）。与 tank3D 一致；2D 版的 dt �
 - 敌人按种类剪影：Ballom 半睁眼、Onil 冠鳍怒眉、Dahl 扁圆短角、Minvo 翅膀、
   Ovapi/Kondoria/Pass 半透明幽灵（Kondoria 尖头龙形、Pass 水滴+漩涡）、Pontan 步行刺球；
   瞳孔按 `pupilRest` 追踪最近玩家
+- Boss（`makeBossMesh(tier)`）：约 2 格宽高的巨型独眼巨兽——庞大躯干 + 浅色腹甲 + 双角背刺 +
+  怒眉大眼（瞳孔追踪）+ 獠牙大嘴（吐弹）+ 小圆臂大脚（行走摆动）；按轮次取 `COLORS.bossPalette`
+  配色（赤红/暗紫/深蓝/墨绿/鎏金循环）；`userData.baseColor/bodyMat/flashMats` 供冻结标色与狂暴发光
 - 炸弹：黑球 + 金属顶盖 + 缠绕引信火花（脉动 + 濒爆加速）；遥控弹蓝身 + 闪烁红灯
 - 道具：**朝向镜头的 Canvas 徽章**（`badge.quaternion.copy(camera.quaternion)`）+ 地面光环
   （14 种图标全程序化绘制）
@@ -145,8 +171,10 @@ npm install
 npm run bundle:three
 ```
 
-smoke-test 覆盖：配置/关卡结构校验（含 8 种敌人与速度/穿砖分层、编成表合法）、
+smoke-test 覆盖：配置/关卡结构校验（含 8 种敌人与速度/穿砖分层、编成表合法、**Boss 参数与
+`isBossLevel`/`bossHpFor` 判定**）、
 **出生角安全验证（完整 L 形 + 逃生格，30 次开局不堵人）**、
+**Boss 竞技场结构（20 次：钢柱环 + 四边缺口 + 内场全空 + Boss 出生位 + 出口隐藏 + 出生安全）**、
 **敌人速度不随关卡加速（关 1 = 关 50 = 种类基础值）**、编成解锁（第 1 关只 Ballom /
 第 2 关解锁 Onil / 第 10 关 7 种全开）、完整流程（移动 / 放弹 /
 爆炸 / 敌杀 / 过关 / 重生 / Game Over）、遥控炸弹、超时狂暴、双人（分键 / 友伤 / 任一踩门 / 双灭）、
@@ -154,7 +182,10 @@ smoke-test 覆盖：配置/关卡结构校验（含 8 种敌人与速度/穿砖�
 玩家血量（三击掉命 / 同团火只扣 1 格 / 重生回满）、双人借命（E·R·LB 触发 / 队友命不足
 或阵亡拒借 / 有命玩家不借 / 单人无队友 / 借命不算 Game Over）、关前商店（购买入携带栏 /
 满 2 件拒买 / 重复拒买 / 满级拒买 / E·R·LB 使用 / 死亡不丢 / 跨关保留 / 分账购买）、
-起始关卡选择（键盘 / 手柄 / 上下限 / 开局与重开沿用）、暂停、键盘链路、
+选关解锁（未解锁不能选 / 过关解锁下一关 / localStorage 进度持久化与重读）、起始关卡选择（键盘 / 手柄 / 上下限 / 开局与重开沿用）、
+**Boss 关全流程（无小怪 / 出生 2×2 与血量轮次 / 冻结放弹扣血 / 击败显形出口与加分 / 踩门过关进普通关 /
+吐子弹 / 子弹被钢柱挡·炸软砖·命中扣血·被火焰摧毁 / 超时狂暴不刷 Pontan / 身体接触扣血·星星免反杀 /
+炸道具不刷怪 / 第 10 关轮次 2 参数）**、暂停、键盘链路、
 手柄链路（双手柄 / 单手柄留给 P2 / 遥控引爆 / LB 用道具）、HTML 交付完整性。WebGL 在无头环境用 Render/FX 桩替代。
 
 path-regression 覆盖：水平/垂直走廊炸穿后往返畅通（静止时前方必为真实砖块，无隐形墙）、

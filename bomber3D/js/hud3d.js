@@ -13,11 +13,17 @@ const Hud3D = (() => {
     const _v = new THREE.Vector3();
     let width = 1, height = 1;
 
-    function ensureBar(key) {
+    function ensureBar(key, cls) {
       let rec = bars.get(key);
-      if (rec) return rec;
+      if (rec) {
+        if (cls && rec.cls !== cls) {   // 样式类变化（如玩家条 ↔ Boss 宽条）时同步
+          rec.cls = cls;
+          rec.root.className = cls;
+        }
+        return rec;
+      }
       const root = document.createElement('div');
-      root.className = 'hp-bar hp-player';
+      root.className = cls || 'hp-bar hp-player';
       root.style.position = 'absolute';
       root.style.transform = 'translate(-50%, -100%)';
       root.style.display = 'none';
@@ -25,7 +31,7 @@ const Hud3D = (() => {
       fill.className = 'hp-fill';
       root.appendChild(fill);
       layer.appendChild(root);
-      rec = { root, fill, worldY: HP_BAR_Y, mesh: null, shown: false, pct: -1, low: null };
+      rec = { root, fill, worldY: HP_BAR_Y, mesh: null, shown: false, pct: -1, low: null, cls: root.className };
       bars.set(key, rec);
       return rec;
     }
@@ -40,12 +46,12 @@ const Hud3D = (() => {
       };
     }
 
-    function syncBar(key, mesh, hpFrac, worldY) {
+    function syncBar(key, mesh, hpFrac, worldY, cls) {
       if (!mesh || hpFrac === undefined || hpFrac < 0) {
         hideBar(key);
         return;
       }
-      const rec = ensureBar(key);
+      const rec = ensureBar(key, cls);
       rec.mesh = mesh;
       rec.worldY = worldY != null ? worldY : HP_BAR_Y;
       if (!rec.shown) {
