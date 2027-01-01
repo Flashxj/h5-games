@@ -33,16 +33,18 @@ const levelCode = fs.readFileSync(path.join(__dirname, 'js/level.js'), 'utf8');
   check('每命血量 = 3', cfg.PLAYER_MAX_HP === 3 && cfg.HIT_INVULN > cfg.FLAME_TIME);
   check('限时 200 秒', cfg.LEVEL_TIME === 200);
   check('同屏敌人上限 12', cfg.MAX_ENEMIES === 12);
-  check('道具池含 14 种',
-    ['B', 'F', 'S', 'R', 'W', 'P', 'V', 'C', 'L', 'H', 'K', 'X', 'I', 'G'].every(k => cfg.POWERUP_POOL.includes(k)));
+  check('道具池含 13 种（踢弹默认自带，不再做成道具）',
+    ['B', 'F', 'S', 'R', 'W', 'P', 'V', 'C', 'L', 'H', 'X', 'I', 'G'].every(k => cfg.POWERUP_POOL.includes(k))
+    && !cfg.POWERUP_POOL.includes('K'));
   check('生命道具出现率已上调（池中 ≥ 3 份）',
     cfg.POWERUP_POOL.filter(k => k === 'L').length >= 3
     && cfg.POWERUP_POOL.filter(k => k === 'L').length / cfg.POWERUP_POOL.length >= 0.1);
   check('借命保留命数合法（借出方至少留 1 命）',
     cfg.BORROW_KEEP_LIVES >= 1 && cfg.BORROW_KEEP_LIVES < cfg.MAX_LIVES);
   check('进阶道具参数合法', cfg.STAR_TIME > 0 && cfg.GOLD_SCORE > 0 && cfg.BOMB_KICK_SPEED > 0);
-  check('商店售价覆盖可买道具', cfg.SHOP_START_SCORE > 0 && cfg.SHOP_ORDER.length === 13
+  check('商店售价覆盖可买道具', cfg.SHOP_START_SCORE > 0 && cfg.SHOP_ORDER.length === 12
     && cfg.SHOP_ORDER.every(k => cfg.SHOP_PRICES[k] > 0) && !cfg.SHOP_ORDER.includes('G')
+    && !cfg.SHOP_ORDER.includes('K')
     && cfg.SHOP_ORDER.includes('H'));
   check('商店道具都有说明', cfg.SHOP_ORDER.every(k => cfg.SHOP_DESC && cfg.SHOP_DESC[k]));
   check('携带道具栏容量 = 2', cfg.MAX_CARRY_ITEMS === 2);
@@ -656,7 +658,7 @@ check('冻结时敌人不移动', !sandbox.__freezeMoved);
   check('重生后血量回满', T.players[0].alive && T.players[0].hp === 3);
 }
 
-/* ---- 进阶奖励道具：拳套 / 穿刺弹 / 星星 / 金币 ---- */
+/* ---- 进阶奖励道具：踢弹（默认自带）/ 穿刺弹 / 星星 / 金币 ---- */
 /* 金币：直接加分 */
 {
   const goldOk = run(`
@@ -670,7 +672,7 @@ check('冻结时敌人不移动', !sandbox.__freezeMoved);
   check('金币 +300 分', goldOk);
 }
 
-/* 拳套：走向炸弹把它踢走 */
+/* 踢弹：默认自带，走向炸弹把它踢走（不设任何开关标志） */
 {
   T.startGame('1p');
 T.confirmShop();
@@ -679,7 +681,6 @@ T.confirmShop();
     for (let y = 1; y < 3; y++) for (let x = 1; x < 8; x++)
       if (Level.cell(x, y) === 2) Level.removeBrick(x, y);
     players[0].x = 1; players[0].y = 1;
-    players[0].kick = true;
     bombs.length = 0; flames.length = 0;
     bombs.push({ tx: 2, ty: 1, fuse: 6, range: 1, remote: false, pierce: false, ownerId: 0 });
   `);
@@ -687,7 +688,7 @@ T.confirmShop();
   frames(30);
   T.keys['arrowright'] = false;
   const kicked = run('bombs.length === 1 && (bombs[0].tx > 2 || (bombs[0].bx != null && bombs[0].bx > 2))');
-  check('拳套把炸弹踢走（滑出原格）', kicked);
+  check('默认踢弹把炸弹踢走（滑出原格）', kicked);
   // 停止滑行并引爆，确认清理正常
   run(`
     if (bombs.length) { bombs[0].mv = null; bombs[0].bx = null; bombs[0].by = null; bombs[0].fuse = 0.05; }
@@ -1083,9 +1084,15 @@ section('关前商店');
   check('死亡不丢携带道具', T.players[0].alive === true
     && T.players[0].items.length === 1 && T.players[0].items[0] === 'V');
 
+  /* 踢弹默认自带：商店已移除拳套（不可购买） */
+  T.startGame('1p');
+  const shopOrder = vm.runInContext('SHOP_ORDER', sandbox);
+  check('拳套移出商店（不可购买）',
+    shopOrder.indexOf('K') < 0 && !T.shopCanBuy(T.players[0], 'K') && !T.buyShopItem(0, 'K'));
+
   /* 未用完的道具跨关保留 */
   T.startGame('1p');
-  T.buyShopItem(0, 'K');
+  T.buyShopItem(0, 'C');
   T.confirmShop();
   frames(5);
   run(`
@@ -1096,7 +1103,7 @@ section('关前商店');
   `);
   frames(200);
   check('过关进下一关商店', T.game.levelNo === 2 && T.game.state === 'shop');
-  check('道具跨关保留', T.players[0].items.length === 1 && T.players[0].items[0] === 'K');
+  check('道具跨关保留', T.players[0].items.length === 1 && T.players[0].items[0] === 'C');
 
   /* 双人分账购买 + P2 的 R 键 */
   T.startGame('2p');
@@ -1347,8 +1354,8 @@ check('README.md 存在', fs.readFileSync(path.join(__dirname, 'README.md'), 'ut
   check('Boss 五种造型按轮次差异化',
     ['makeBossGolem', 'makeBossBat', 'makeBossKraken', 'makeBossThorn', 'makeBossColossus']
       .every(n => models.includes(n)));
-  check('道具徽章分形状分色底板（14 类样式齐备，不再一律白圆）',
-    ['B', 'F', 'S', 'R', 'W', 'P', 'V', 'C', 'L', 'K', 'X', 'I', 'G', 'H']
+  check('道具徽章分形状分色底板（13 类样式齐备，不再一律白圆）',
+    ['B', 'F', 'S', 'R', 'W', 'P', 'V', 'C', 'L', 'X', 'I', 'G', 'H']
       .every(t => models.includes(t + ': { shape:')));
   const gpSrc = fs.readFileSync(path.join(__dirname, 'js/gamepad.js'), 'utf8');
   check('手柄模块含双手柄与注入接口',

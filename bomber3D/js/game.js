@@ -140,7 +140,6 @@ function makePlayer(id, keep) {
     wallPass: false,   // 穿软砖
     bombPass: false,   // 穿炸弹
     flamePass: false,  // 防火焰（死亡丢失）
-    kick: false,       // 拳套：走向炸弹可踢走（死亡丢失）
     pierce: false,     // 穿刺弹：火焰贯穿软砖（死亡丢失）
     starT: 0,          // 星星无敌剩余秒数
     invuln: SPAWN_INVULN,
@@ -155,7 +154,6 @@ function makePlayer(id, keep) {
     p.wallPass = keep.wallPass;
     p.bombPass = keep.bombPass;
     p.flamePass = keep.flamePass;
-    p.kick = keep.kick;
     p.pierce = keep.pierce;
     p.lives = keep.lives;
     p.score = keep.score;
@@ -191,7 +189,6 @@ function respawnPlayer(p) {
   p.wallPass = false;
   p.bombPass = false;
   p.flamePass = false;
-  p.kick = false;
   p.pierce = false;
   p.starT = 0;
   p.bombKeyLatch = false;
@@ -514,12 +511,12 @@ function movePlayer(p, dt) {
     if (ax === 'x') {
       const nx = p.x + wantX * sp;
       if (!blocked(nx, p.y, cur, p)) { p.x = nx; movedAxis = 'x'; break; }
-      if (p.kick && kickBombAhead(p, 'x', wantX)) { movedAxis = 'x'; break; }
+      if (kickBombAhead(p, 'x', wantX)) { movedAxis = 'x'; break; }   // 踢弹默认自带
       if (slideInto(p, 'x', wantX, sp, cur)) { movedAxis = 'x'; break; }
     } else {
       const ny = p.y + wantY * sp;
       if (!blocked(p.x, ny, cur, p)) { p.y = ny; movedAxis = 'y'; break; }
-      if (p.kick && kickBombAhead(p, 'y', wantY)) { movedAxis = 'y'; break; }
+      if (kickBombAhead(p, 'y', wantY)) { movedAxis = 'y'; break; }   // 踢弹默认自带
       if (slideInto(p, 'y', wantY, sp, cur)) { movedAxis = 'y'; break; }
     }
   }
@@ -538,7 +535,7 @@ function ownedBombCount(p) {
   return bombs.filter(b => b.ownerId === p.id).length;
 }
 
-/* ---------------- 拳套：踢炸弹 ---------------- */
+/* ---------------- 踢弹（默认自带能力：走向相邻炸弹把它踢走） ---------------- */
 /** 玩家推向 axis/dirSign 时，正前方相邻格是否有静止炸弹 → 踢走它 */
 function kickBombAhead(p, axis, dirSign) {
   const cx = p.x + TILE / 2, cy = p.y + TILE / 2;
@@ -1211,9 +1208,6 @@ function applyPowerup(p, type, tx, ty, opt) {
     p.maxHp = PLAYER_MAX_HP;
     p.hp = PLAYER_MAX_HP;
     text = '血量回满！';
-  } else if (type === 'K') {
-    p.kick = true;
-    text = '拳套！走向炸弹踢走它';
   } else if (type === 'X') {
     p.pierce = true;
     text = '穿刺弹！火势贯穿软砖';
@@ -1520,7 +1514,6 @@ function updateHud() {
     if (p.wallPass) bits.push('穿墙');
     if (p.bombPass) bits.push('穿弹');
     if (p.flamePass) bits.push('防火');
-    if (p.kick) bits.push('拳套');
     if (p.pierce) bits.push('穿刺');
     if (p.starT > 0) bits.push('★' + Math.ceil(p.starT));
     return bits.join(' ') || '—';
@@ -1656,7 +1649,7 @@ function showOverlay(kind) {
         '<div class="ov-hint ov-hint-shared">双人：命尽出局按自己的用道具键（E / R / LB）向队友借 1 条命复活</div>' +
       '</div>' +
       '道具：B炸弹 F火力 S移速 R遥控 W穿墙 P穿弹 V防火 C时钟 H血包 L生命<br>' +
-      '奖励：K拳套(踢弹) X穿刺弹 ★无敌星 G金币 · 每命 3 格血<br>' +
+      '奖励：X穿刺弹 ★无敌星 G金币 · 默认自带<strong>踢弹</strong>（走向炸弹踢走）· 每命 3 格血<br>' +
       '<strong>↑/↓ 选择起始关卡</strong>（打过才能选下一关）· 每 ' + BOSS_EVERY + ' 关一个 <strong>Boss 关</strong>：巨型怪吐子弹，用炸弹耗光它的血条<br>' +
       '商店最多带 ' + MAX_CARRY_ITEMS + ' 件道具，战斗中再用 · 消灭全部敌人后踩<strong>出口门</strong>过关 · <strong>M</strong> 静音';
     ovBtn.textContent = '单人游戏';
@@ -1716,7 +1709,6 @@ function shopOwned(p, type) {
   if (type === 'W') return !!p.wallPass;
   if (type === 'P') return !!p.bombPass;
   if (type === 'V') return !!p.flamePass;
-  if (type === 'K') return !!p.kick;
   if (type === 'X') return !!p.pierce;
   return false;
 }
@@ -1737,7 +1729,6 @@ function shopLoadoutText(p) {
   if (p.wallPass) owned.push('穿墙');
   if (p.bombPass) owned.push('穿弹');
   if (p.flamePass) owned.push('防火');
-  if (p.kick) owned.push('拳套');
   if (p.pierce) owned.push('穿刺');
   return '炸弹 ' + p.maxBombs + '/' + MAX_BOMBS
     + ' · 火力 ' + p.range + '/' + MAX_RANGE
@@ -1765,7 +1756,6 @@ function shopCanBuy(p, type) {
   if (type === 'W') return !p.wallPass;
   if (type === 'P') return !p.bombPass;
   if (type === 'V') return !p.flamePass;
-  if (type === 'K') return !p.kick;
   if (type === 'X') return !p.pierce;
   return true;   // C 时钟 / I 星星：无满级限制，仅受携带栏容量与重复约束
 }

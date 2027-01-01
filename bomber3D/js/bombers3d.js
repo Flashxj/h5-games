@@ -393,7 +393,6 @@ const Bombers3D = (() => {
     V: { shape: 'shield',  bg: '#2f6bff', edge: '#eef2ff' },  // 免火（白盾压蓝底）
     C: { shape: 'pent',    bg: '#fdfdfd', edge: '#a85f12' },  // 时钟冻结
     L: { shape: 'rsquare', bg: '#ffeff3', edge: '#e8386a' },  // 生命+1
-    K: { shape: 'diamond', bg: '#ffe9e9', edge: '#d03040' },  // 拳套踢弹
     X: { shape: 'hex',     bg: '#eaf4ff', edge: '#2270b8' },  // 穿刺弹
     I: { shape: 'circle',  bg: '#2b2b33', edge: '#ffd23f' },  // 无敌星星（金星压深底）
     G: { shape: 'oct',     bg: '#fffbef', edge: '#d99a12' },  // 金币
@@ -473,18 +472,6 @@ const Bombers3D = (() => {
       c.bezierCurveTo(s * 0.84, s * 0.52, s * 0.68, s * 0.24, s / 2, s * 0.42);
       c.bezierCurveTo(s * 0.32, s * 0.24, s * 0.16, s * 0.52, s / 2, s * 0.78);
       c.fill();
-    },
-    K: (c, s) => {
-      c.strokeStyle = '#2b2b33';
-      c.lineWidth = s * 0.05;
-      for (let i = 0; i < 3; i++) {
-        const y = s * (0.34 + i * 0.16);
-        c.beginPath(); c.moveTo(s * 0.24, y); c.lineTo(s * 0.34, y); c.stroke();
-      }
-      c.fillStyle = '#e84545';
-      c.beginPath(); c.arc(s * 0.58, s * 0.5, s * 0.20, 0, Math.PI * 2); c.fill();
-      c.fillStyle = '#f6c4b0';
-      c.beginPath(); c.arc(s * 0.66, s * 0.40, s * 0.075, 0, Math.PI * 2); c.fill();
     },
     X: (c, s) => {
       c.fillStyle = '#2b2b33';
