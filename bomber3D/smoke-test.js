@@ -428,9 +428,14 @@ frames(5);
 const exploded = run('bombs.length === 0 && flames.length > 0');
 check('遥控引爆成功', exploded);
 
-/* ---- 时间耗尽刷 Pontan ---- */
+/* ---- 时间耗尽刷 Pontan（顺带验证 BGM 多主题调度） ---- */
 T.startGame('1p');
+check('商店专属 BGM（shop 主题）', run('Bgm.theme') === 'shop');
 T.confirmShop();
+check('普通关旋律 A（奇数关 playA）', run('Bgm.theme') === 'playA');
+run('game.timeLeft = 29');
+frames(2);
+check('最后 30 秒切紧急 BGM（urgent）', run('Bgm.theme') === 'urgent');
 frames(5);
 run('game.timeLeft = 0.05');
 frames(20);
@@ -1172,6 +1177,7 @@ section('Boss 关');
   T.startGame('1p');
   check('Boss 关先商店后开战', T.game.state === 'shop' && T.game.levelNo === 5);
   T.confirmShop();
+  check('Boss 关专属战曲（boss 主题）', run('Bgm.theme') === 'boss');
   check('Boss 关不刷普通敌人', T.enemies.length === 0);
   check('Boss 已生成（第 5 关 = 6 血）', !!T.boss && T.boss.alive && T.boss.hp === 6 && T.boss.maxHp === 6);
   check('Boss 出生在内场中心（2×2 左上角 9,5）', T.boss.x === 9 && T.boss.y === 5);
@@ -1205,6 +1211,7 @@ section('Boss 关');
   check('爆炸击败 Boss', !T.boss.alive && T.boss.hp === 0);
   check('击败 Boss 加分（第 1 轮 5000）', T.players[0].score >= scoreBefore + 5000);
   check('Boss 死后出口显形', run('Level.exit().revealed'));
+  check('Boss 被击败后战曲切回关卡旋律（playA）', run('Bgm.theme') === 'playA');
 
   /* 踩门过关 → 下一关普通关 + 解锁进度写入存档 */
   vm.runInContext('Game.debug().setUnlocked(5)', sandbox);   // 重置解锁上限，精确验证「过关解锁」
@@ -1220,8 +1227,10 @@ section('Boss 关');
   check('解锁进度已持久化到 localStorage', store.get('bomber3d.progress.v1') === '6');
   run('unlockedMax = 1; loadProgress();');
   check('重读进度存档恢复解锁数', run('Game.debug().unlockedMax') === 6);
+  check('商店 BGM 复播（shop 主题）', run('Bgm.theme') === 'shop');
   T.confirmShop();
   check('第 6 关是普通关（有敌人、无 Boss）', T.enemies.length > 0 && !T.boss && T.game.state === 'playing');
+  check('普通关旋律 B（偶数关 playB 轮换）', run('Bgm.theme') === 'playB');
 
   /* 吐子弹与各类碰撞（重开一关 Boss 做子弹实验） */
   vm.runInContext('Game.debug().setUnlocked(' + vm.runInContext('MAX_LEVEL', sandbox) + ')', sandbox);
@@ -1281,6 +1290,7 @@ section('Boss 关');
   frames(20);
   check('Boss 关超时触发狂暴', run('game.frenzy && boss.enraged'));
   check('狂暴不刷 Pontan', T.enemies.length === 0);
+  check('狂暴切 Boss 狂暴变奏曲（bossRage）', run('Bgm.theme') === 'bossRage');
 
   // Boss 身体接触扣血；星星免疫且不反杀
   run(`
@@ -1346,6 +1356,12 @@ check('README.md 存在', fs.readFileSync(path.join(__dirname, 'README.md'), 'ut
     ['brick', 'detonate', 'freeze', 'pause', 'over', 'respawn', 'frenzy', 'bump', 'fuse',
       'pickupGold', 'pickupStar', 'pickupLife', 'pickupHeal', 'hurt', 'shopBuy',
       'spit', 'bossHit', 'bossDie'].every(n => audio.includes(n + '(')));
+  check('BGM 七主题齐备（标题/商店/双关卡曲/紧急/Boss/狂暴）',
+    ['title:', 'shop:', 'playA:', 'playB:', 'urgent:', 'boss:', 'bossRage:']
+      .every(t => audio.includes(t)));
+  check('BGM 编曲引擎含琶音/鼓组/回声总线与音名编译',
+    ['arp', 'drums', 'hats', 'drumLane', 'noteHz', 'createDelay', 'StereoPanner']
+      .every(t => audio.includes(t)));
   const sceneSrc = fs.readFileSync(path.join(__dirname, 'js/scene.js'), 'utf8');
   check('场景含 Boss / 子弹渲染接口',
     sceneSrc.includes('drawBossEntity') && sceneSrc.includes('drawBossBullet')
@@ -1361,6 +1377,10 @@ check('README.md 存在', fs.readFileSync(path.join(__dirname, 'README.md'), 'ut
   check('手柄模块含双手柄与注入接口',
     gpSrc.includes('双手柄') && gpSrc.includes('injectPads') && gpSrc.includes('bombEdge')
     && gpSrc.includes('itemEdge'));
+  const gameSrc = fs.readFileSync(path.join(__dirname, 'js/game.js'), 'utf8');
+  check('BGM 切换统一走 syncBgm 调度（商店曲 / Boss 战曲 / 狂暴变奏 / 关卡轮换）',
+    gameSrc.includes('function syncBgm') && gameSrc.includes("Bgm.play('shop')")
+    && !gameSrc.includes("Bgm.play('play')"));
   check('HTML 含手柄提示节点', html.includes('id="gp-toast"') && html.includes('id="gp-tip"'));
   check('HTML 含关前商店', html.includes('id="ov-shop"') && html.includes('id="btn-shop-go"'));
   const css = fs.readFileSync(path.join(__dirname, 'style.css'), 'utf8');

@@ -1135,6 +1135,7 @@ function killBoss(ownerId) {
   const sc = boss.score;
   addScore(ownerId == null ? 0 : ownerId, sc);
   Sfx.bossDie();
+  syncBgm();   // 战曲落幕：切回关卡旋律（踩门途中不再压追感）
   FX.shake && FX.shake(6, 26);
   const cx = boss.x + BOSS_SIZE / 2, cy = boss.y + BOSS_SIZE / 2;
   FX.explosion && FX.explosion(cx, cy, true, '#ff8a5a');
@@ -1160,6 +1161,7 @@ function triggerBossEnrage() {
     toast('Boss 狂暴！', COLS / 2, ROWS / 2 - 1, '#ff6b6b');
   }
   Sfx.frenzy();
+  syncBgm();   // 狂暴切 Boss 狂暴变奏曲（加速 + 双倍底鼓）
 }
 
 /* ---------------- 道具 ---------------- */
@@ -1288,6 +1290,22 @@ function triggerFrenzy() {
   Sfx.frenzy();
 }
 
+/* ---------------- BGM 调度 ----------------
+   关卡旋律 playA / playB 按关卡奇偶轮换；最后 30 秒切紧急曲（普通关狂暴时保持紧急曲）。
+   Boss 关专用战曲：Boss 超时狂暴切狂暴变奏 bossRage；Boss 被击败后切回关卡旋律。 */
+function levelPlayTheme() {
+  return (game.levelNo % 2 === 1) ? 'playA' : 'playB';
+}
+function syncBgm() {
+  if (game.state !== 'playing') return;
+  if (isBossLevel(game.levelNo)) {
+    if (boss && boss.alive) Bgm.play(game.frenzy ? 'bossRage' : 'boss');
+    else Bgm.play(levelPlayTheme());          // Boss 已倒下：踩门途中回轻松旋律
+  } else if (!game.frenzy) {
+    Bgm.play(game.timeLeft <= 30 ? 'urgent' : levelPlayTheme());
+  }
+}
+
 /* ---------------- 主更新 ---------------- */
 function update(dt) {
   for (const p of players) {
@@ -1328,9 +1346,7 @@ function update(dt) {
   }
   if (game.freezeT > 0) game.freezeT -= dt;
 
-  // 临近结束切紧急 BGM
-  if (!game.frenzy && game.timeLeft <= 30) Bgm.play('urgent');
-  else if (!game.frenzy) Bgm.play('play');
+  syncBgm();   // 局势切曲：Boss 战曲 / 狂暴变奏 / 紧急曲 / 关卡旋律轮换
 
   updateBombs(dt);
   for (const b of bombs.slice()) {
@@ -1896,14 +1912,14 @@ function openShop() {
   refreshShopUi();
   hudCache = '';
   updateHud();
-  Bgm.stop();
+  Bgm.play('shop');   // 商店专属轻快小曲（不再静音）
 }
 
 function confirmShop() {
   if (game.state !== 'shop') return;
   hideShop();
   game.state = 'playing';
-  Bgm.play('play');
+  syncBgm();
   hudCache = '';
   updateHud();
 }
@@ -1931,7 +1947,7 @@ function togglePause() {
     game.state = 'playing';
     hideOverlay();
     Sfx.pause();
-    Bgm.play(game.timeLeft <= 30 && !game.frenzy ? 'urgent' : 'play');
+    syncBgm();
   }
 }
 
