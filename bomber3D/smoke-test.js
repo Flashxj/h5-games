@@ -1344,6 +1344,12 @@ check('README.md 存在', fs.readFileSync(path.join(__dirname, 'README.md'), 'ut
     sceneSrc.includes('drawBossEntity') && sceneSrc.includes('drawBossBullet')
     && sceneSrc.includes('makeBossMesh'));
   check('模型含 Boss 巨型怪', models.includes('makeBossMesh') && models.includes('bossPalette'));
+  check('Boss 五种造型按轮次差异化',
+    ['makeBossGolem', 'makeBossBat', 'makeBossKraken', 'makeBossThorn', 'makeBossColossus']
+      .every(n => models.includes(n)));
+  check('道具徽章分形状分色底板（14 类样式齐备，不再一律白圆）',
+    ['B', 'F', 'S', 'R', 'W', 'P', 'V', 'C', 'L', 'K', 'X', 'I', 'G', 'H']
+      .every(t => models.includes(t + ': { shape:')));
   const gpSrc = fs.readFileSync(path.join(__dirname, 'js/gamepad.js'), 'utf8');
   check('手柄模块含双手柄与注入接口',
     gpSrc.includes('双手柄') && gpSrc.includes('injectPads') && gpSrc.includes('bombEdge')
@@ -1355,6 +1361,50 @@ check('README.md 存在', fs.readFileSync(path.join(__dirname, 'README.md'), 'ut
   const shopPanelsRule = (css.match(/\.shop-panels\s*\{[^}]*\}/) || [''])[0];
   check('商店卡片上限取战场高度', /max-height:\s*calc\(100% - \d+px\)/.test(shopCardRule));
   check('商店列表滚动不连锁页面', /overscroll-behavior:\s*contain/.test(shopPanelsRule));
+}
+
+/* ---- 3D 模型无头执行（最小 THREE 桩：玩家 / 8 敌人 / 5 Boss 造型 / 炸弹 / 出口真构建） ----
+   捕捉模型层的引用错误与未定义方法；并验证 Boss 五造型按轮次差异化（formId 互异 + 循环） */
+{
+  class V3 { set(x, y, z) { this.x = x; this.y = y; this.z = z; } }
+  class Euler { set(x, y, z) { this.x = x; this.y = y; this.z = z; } }
+  class Obj3D {
+    constructor() {
+      this.position = new V3(); this.rotation = new Euler(); this.scale = new V3();
+      this.children = []; this.userData = {}; this.visible = true;
+    }
+    add(o) { this.children.push(o); return this; }
+  }
+  class Group extends Obj3D {}
+  class Mesh extends Obj3D { constructor(geo, mat) { super(); this.geometry = geo; this.material = mat; } }
+  class Lambert { constructor(p) { Object.assign(this, { color: 0, emissive: 0 }, p); } }
+  class Basic { constructor(p) { Object.assign(this, { color: 0 }, p); } }
+  const geos = {};
+  for (const c of ['SphereGeometry', 'BoxGeometry', 'ConeGeometry', 'CylinderGeometry',
+    'TorusGeometry', 'RingGeometry', 'CircleGeometry', 'PlaneGeometry']) geos[c] = class {};
+  const stubTHREE = { Group, Mesh, MeshLambertMaterial: Lambert, MeshBasicMaterial: Basic, DoubleSide: 2, ...geos };
+  const ms = { THREE: stubTHREE, console };
+  vm.createContext(ms);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'js', 'bombers3d.js'), 'utf8'), ms, { filename: 'bombers3d.js' });
+  const B = vm.runInContext('Bombers3D', ms);
+  let built = true, forms = [], cycleOk = false, contractOk = true;
+  try {
+    B.makePlayerMesh(0, false); B.makePlayerMesh(1, true);
+    for (const k of ['ballom', 'onil', 'dahl', 'minvo', 'ovapi', 'kondoria', 'pass', 'pontan']) B.makeEnemyMesh(k);
+    B.makeBombMesh(false); B.makeBombMesh(true); B.makeExitMesh();
+    for (let t = 1; t <= 5; t++) {
+      const u = B.makeBossMesh(t).userData;
+      forms.push(u.formId);
+      if (!(u.barY > 0 && Array.isArray(u.flashMats) && u.flashMats.length >= 2
+        && u.bodyMat && typeof u.baseColor === 'number')) contractOk = false;
+      if (!('footL' in u) || !('footR' in u)) contractOk = false;
+    }
+    cycleOk = B.makeBossMesh(6).userData.formId === forms[0]      // 第 6 轮循环回造型 1
+           && B.makeBossMesh(12).userData.formId === forms[1];    // 第 12 轮循环回造型 2
+  } catch (e) { built = false; console.error('  模型无头构建异常:', e && e.message); }
+  check('模型无头构建成功（玩家 / 8 敌人 / 双形态炸弹 / 出口门）', built);
+  check('Boss 五造型按轮次差异化且循环（formId 互异 + 第 6/12 轮回到 1/2）', built && new Set(forms).size === 5 && cycleOk);
+  check('Boss 五造型渲染契约齐备（barY / flashMats / bodyMat / baseColor / footL·R）', built && contractOk);
 }
 
 console.log(`\n通过 ${pass} · 失败 ${fail}`);

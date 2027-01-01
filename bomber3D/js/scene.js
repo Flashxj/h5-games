@@ -646,8 +646,9 @@ const Scene3D = (() => {
         lx = (lx / len) * 0.035;
         lz = (lz / len) * 0.035;
       }
-      pupils[0].position.set(rest[0][0] + lx, rest[0][1], rest[0][2] + lz);
-      pupils[1].position.set(rest[1][0] + lx, rest[1][1], rest[1][2] + lz);
+      for (let i = 0; i < pupils.length && i < rest.length; i++) {
+        pupils[i].position.set(rest[i][0] + lx, rest[i][1], rest[i][2] + lz);
+      }
     }
 
     function flushEntities() {
@@ -771,14 +772,16 @@ const Scene3D = (() => {
         } else {
           mesh.scale.set(1, 1, 1);
           mesh.rotation.y = Bombers3D.yawFromDir(ent.dir);
+          aimEnemyPupils(mesh, ent);   // Boss 瞳孔追踪最近玩家（独眼造型仅 1 颗瞳孔）
           const step = ent.moving ? Math.sin(animT * 7) * 0.12 : 0;
           if (mesh.userData.footL) mesh.userData.footL.position.z = 0.08 + step;
           if (mesh.userData.footR) mesh.userData.footR.position.z = 0.08 - step;
           if (mesh.userData.handL) mesh.userData.handL.position.z = mesh.userData.handLz - step * 0.5;
           if (mesh.userData.handR) mesh.userData.handR.position.z = mesh.userData.handRz + step * 0.5;
           mesh.position.set(cx, ent.moving ? Math.abs(Math.sin(animT * 7)) * 0.05 : 0, cz);
-          // 头顶宽血条（Boss 专用样式）
-          hud.syncBar(key, mesh, ent.maxHp > 0 ? ent.hp / ent.maxHp : 1, BOSS_BAR_Y, 'hp-bar hp-boss');
+          // 头顶宽血条（Boss 专用样式；各造型身高不同，barY 由模型层给出）
+          hud.syncBar(key, mesh, ent.maxHp > 0 ? ent.hp / ent.maxHp : 1,
+            mesh.userData.barY || BOSS_BAR_Y, 'hp-bar hp-boss');
           // 冻结：偏蓝色调；狂暴：红色发光脉动（冻结时不叠发光）
           const frozen = !!ent._frozen;
           if (mesh.userData._frozen !== frozen) {

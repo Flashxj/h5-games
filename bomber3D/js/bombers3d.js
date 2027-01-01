@@ -380,7 +380,26 @@ const Bombers3D = (() => {
     return g;
   }
 
-  /* ---------- 道具徽章（朝向镜头的圆形图标，程序化绘制 Canvas 贴图） ---------- */
+  /* ---------- 道具徽章（朝向镜头的程序化 Canvas 图标贴图） ----------
+     底板形状 / 底色 / 描边按类型区分（不再一律白圆包裹：俯视远看一眼可辨）。
+     分类编码：强化橙黄 · 特技蓝紫 · 生存红粉 · 奖励金边；S/I 用深底托亮图标 */
+  const PU_BADGE = {
+    B: { shape: 'circle',  bg: '#faf3df', edge: '#c0392b' },  // 炸弹+1
+    F: { shape: 'hex',     bg: '#fff3dd', edge: '#e06a10' },  // 火力+1
+    S: { shape: 'tri',     bg: '#2b2b33', edge: '#ffd23f' },  // 速度+1（黄闪电压深底）
+    R: { shape: 'rsquare', bg: '#e2fbf1', edge: '#0e8a62' },  // 遥控
+    W: { shape: 'square',  bg: '#dde6ef', edge: '#41617e' },  // 软砖穿行
+    P: { shape: 'diamond', bg: '#e3f4f9', edge: '#187486' },  // 弹上通行
+    V: { shape: 'shield',  bg: '#2f6bff', edge: '#eef2ff' },  // 免火（白盾压蓝底）
+    C: { shape: 'pent',    bg: '#fdfdfd', edge: '#a85f12' },  // 时钟冻结
+    L: { shape: 'rsquare', bg: '#ffeff3', edge: '#e8386a' },  // 生命+1
+    K: { shape: 'diamond', bg: '#ffe9e9', edge: '#d03040' },  // 拳套踢弹
+    X: { shape: 'hex',     bg: '#eaf4ff', edge: '#2270b8' },  // 穿刺弹
+    I: { shape: 'circle',  bg: '#2b2b33', edge: '#ffd23f' },  // 无敌星星（金星压深底）
+    G: { shape: 'oct',     bg: '#fffbef', edge: '#d99a12' },  // 金币
+    H: { shape: 'square',  bg: '#e84555', edge: '#ffffff' },  // 血包（白十字盒压红底）
+  };
+
   const PU_ICON_DRAW = {
     B: (c, s) => {
       c.fillStyle = '#2b2b33';
@@ -433,11 +452,11 @@ const Bombers3D = (() => {
     },
     V: (c, s) => {
       c.fillStyle = '#e8e8f0';
-      roundRectOn(c, s * 0.24, s * 0.3, s * 0.52, s * 0.44, s * 0.08); c.fill();
+      roundRectOn(c, s * 0.26, s * 0.32, s * 0.48, s * 0.4, s * 0.08); c.fill();
       c.fillStyle = '#ff6b6b';
-      c.fillRect(s * 0.32, s * 0.5, s * 0.36, s * 0.07);
+      c.fillRect(s * 0.32, s * 0.48, s * 0.36, s * 0.07);
       c.fillStyle = '#2f6bff';
-      c.beginPath(); c.arc(s / 2, s * 0.66, s * 0.07, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.arc(s / 2, s * 0.63, s * 0.07, 0, Math.PI * 2); c.fill();
     },
     C: (c, s) => {
       c.fillStyle = '#ffe873';
@@ -460,7 +479,7 @@ const Bombers3D = (() => {
       c.lineWidth = s * 0.05;
       for (let i = 0; i < 3; i++) {
         const y = s * (0.34 + i * 0.16);
-        c.beginPath(); c.moveTo(s * 0.14, y); c.lineTo(s * 0.32, y); c.stroke();
+        c.beginPath(); c.moveTo(s * 0.24, y); c.lineTo(s * 0.34, y); c.stroke();
       }
       c.fillStyle = '#e84545';
       c.beginPath(); c.arc(s * 0.58, s * 0.5, s * 0.20, 0, Math.PI * 2); c.fill();
@@ -525,6 +544,48 @@ const Bombers3D = (() => {
     c.closePath();
   }
 
+  /** 底板路径：n 边正多边形（rot 为起点角，顶点朝上取 -π/2） */
+  function polyPlate(c, s, n, rot) {
+    const R = s * 0.46;
+    c.beginPath();
+    for (let i = 0; i < n; i++) {
+      const a = rot + (i / n) * Math.PI * 2;
+      const px = s / 2 + Math.cos(a) * R, py = s / 2 + Math.sin(a) * R;
+      if (i) c.lineTo(px, py); else c.moveTo(px, py);
+    }
+    c.closePath();
+  }
+
+  /** 底板路径：按类型形状（居中，约占 0.92s） */
+  function platePath(c, s, shape) {
+    if (shape === 'circle') {
+      c.beginPath(); c.arc(s / 2, s / 2, s * 0.46, 0, Math.PI * 2);
+    } else if (shape === 'rsquare' || shape === 'square') {
+      roundRectOn(c, s * 0.05, s * 0.05, s * 0.9, s * 0.9, shape === 'square' ? s * 0.06 : s * 0.16);
+    } else if (shape === 'diamond') {
+      polyPlate(c, s, 4, -Math.PI / 2);
+    } else if (shape === 'hex') {
+      polyPlate(c, s, 6, -Math.PI / 2);
+    } else if (shape === 'pent') {
+      polyPlate(c, s, 5, -Math.PI / 2);
+    } else if (shape === 'oct') {
+      polyPlate(c, s, 8, Math.PI / 8);
+    } else if (shape === 'tri') {
+      c.beginPath();
+      c.moveTo(s * 0.5, s * 0.1);
+      c.lineTo(s * 0.88, s * 0.84);
+      c.lineTo(s * 0.12, s * 0.84);
+      c.closePath();
+    } else if (shape === 'shield') {
+      c.beginPath();
+      c.moveTo(s * 0.06, s * 0.12);
+      c.lineTo(s * 0.94, s * 0.12);
+      c.quadraticCurveTo(s * 0.94, s * 0.66, s * 0.5, s * 0.86);
+      c.quadraticCurveTo(s * 0.06, s * 0.66, s * 0.06, s * 0.12);
+      c.closePath();
+    }
+  }
+
   const puTexCache = {};
   function puTexture(type) {
     if (puTexCache[type]) return puTexCache[type];
@@ -532,10 +593,11 @@ const Bombers3D = (() => {
     const cv = document.createElement('canvas');
     cv.width = cv.height = size;
     const c = cv.getContext('2d');
-    c.fillStyle = 'rgba(255,255,255,0.94)';
-    c.beginPath(); c.arc(size / 2, size / 2, size * 0.46, 0, Math.PI * 2); c.fill();
-    c.strokeStyle = 'rgba(20,24,40,0.85)'; c.lineWidth = size * 0.05;
-    c.beginPath(); c.arc(size / 2, size / 2, size * 0.44, 0, Math.PI * 2); c.stroke();
+    const st = PU_BADGE[type] || { shape: 'circle', bg: '#ffffff', edge: '#14182a' };
+    platePath(c, size, st.shape);
+    c.fillStyle = st.bg; c.fill();
+    platePath(c, size, st.shape);
+    c.strokeStyle = st.edge; c.lineWidth = size * 0.05; c.stroke();
     const draw = PU_ICON_DRAW[type];
     if (draw) draw(c, size);
     const tex = new THREE.CanvasTexture(cv);
@@ -559,9 +621,11 @@ const Bombers3D = (() => {
     );
     badge.position.y = 0.45;
     g.add(badge);
+    // 地面光环跟随类型描边色：远看地上光圈也能分辨道具类别
+    const edge = (PU_BADGE[type] || {}).edge || '#ffe873';
     const halo = new THREE.Mesh(
       new THREE.RingGeometry(0.24, 0.34, 24),
-      new THREE.MeshBasicMaterial({ color: 0xffe873, transparent: true, opacity: 0.55, side: THREE.DoubleSide })
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(edge), transparent: true, opacity: 0.55, side: THREE.DoubleSide })
     );
     halo.rotation.x = -Math.PI / 2;
     halo.position.y = 0.02;
@@ -571,65 +635,286 @@ const Bombers3D = (() => {
     return g;
   }
 
-  /* ---------- Boss（巨型怪：约 2 格宽高的独眼巨兽，吐子弹攻击；按轮次配色） ----------
-     footL/footR 供渲染层行走摆动；瞳孔经 addTrackEyes 追踪最近玩家 */
-  function makeBossMesh(tier) {
-    const pal = COLORS.bossPalette[(Math.max(1, tier | 0) - 1) % COLORS.bossPalette.length];
-    const g = new THREE.Group();
-    const bodyMat = mat(pal.body);
-    const darkMat = mat(pal.dark);
-    const bellyMat = mat(pal.belly);
-    const mouthMat = mat(0x4a1420);
-    const dark = mat(0x1a1420);
+  /* ---------- Boss（每轮一种造型：5 种巨型怪按轮次循环，配色取 bossPalette 同序绑定） ----------
+     剪影差异化：熔岩魔像（独眼方岩·赤红）/ 暗夜蝠魔（展翼悬浮·暗紫）/ 深渊海妖（穹顶触手·深蓝）/
+     荆棘魔王（环身尖刺·墨绿）/ 鎏金巨像（装甲核心·鎏金）。
+     渲染层契约由 bossContract 统一填充：footL/footR 行走摆动、handL/handR(+handLz/handRz)
+     臂摆、bodyMat/baseColor 冻结还原、flashMats 狂暴发光、barY 血条挂点（各造型身高不同，
+     scene.js 优先取该值，缺省回退 BOSS_BAR_Y）；瞳孔（pupils/pupilRest）数量不限，
+     aimEnemyPupils 按数组长度遍历 */
 
-    // 庞大躯干 + 浅色腹甲
-    const body = addMesh(g, new THREE.SphereGeometry(0.8, 28, 22), bodyMat, 0, 1.0, 0);
-    body.scale.set(1.2, 1.05, 1.1);
-    const belly = addMesh(g, new THREE.SphereGeometry(0.52, 20, 16), bellyMat, 0, 0.78, 0.42);
-    belly.scale.set(1.15, 0.95, 0.5);
-
-    // 双角 + 背刺
-    const hornL = addMesh(g, new THREE.ConeGeometry(0.13, 0.5, 8), darkMat, -0.38, 1.95, 0);
-    hornL.rotation.z = 0.5;
-    const hornR = addMesh(g, new THREE.ConeGeometry(0.13, 0.5, 8), darkMat, 0.38, 1.95, 0);
-    hornR.rotation.z = -0.5;
-    for (let i = 0; i < 3; i++) {
-      const spike = addMesh(g, new THREE.ConeGeometry(0.1, 0.3 - i * 0.05, 6), darkMat,
-        0, 1.72 - i * 0.3, -0.6 - i * 0.1);
-      spike.rotation.x = -0.7;
-    }
-
-    // 小圆臂 + 大脚（行走摆动挂点）
-    const armL = addMesh(g, new THREE.SphereGeometry(0.18, 12, 10), bodyMat, -0.95, 0.95, 0.12);
-    const armR = addMesh(g, new THREE.SphereGeometry(0.18, 12, 10), bodyMat, 0.95, 0.95, 0.12);
-    const footL = addMesh(g, new THREE.SphereGeometry(0.26, 14, 12), darkMat, -0.42, 0.16, 0.08);
-    footL.scale.set(1.15, 0.6, 1.45);
-    const footR = addMesh(g, new THREE.SphereGeometry(0.26, 14, 12), darkMat, 0.42, 0.16, 0.08);
-    footR.scale.set(1.15, 0.6, 1.45);
-
-    // 大眼（追踪玩家）+ 怒眉
-    addTrackEyes(g, 1.42, 0.66, 0.3, 0.19, 0.08);
-    const browL = addMesh(g, new THREE.BoxGeometry(0.3, 0.06, 0.08), dark, -0.3, 1.68, 0.66);
-    browL.rotation.z = 0.4;
-    const browR = addMesh(g, new THREE.BoxGeometry(0.3, 0.06, 0.08), dark, 0.3, 1.68, 0.66);
-    browR.rotation.z = -0.4;
-
-    // 大嘴 + 獠牙（吐弹的嘴）
-    const jaw = addMesh(g, new THREE.SphereGeometry(0.2, 14, 10), mouthMat, 0, 1.0, 0.72);
-    jaw.scale.set(1.5, 0.7, 0.5);
-    addMesh(g, new THREE.ConeGeometry(0.045, 0.12, 5), mat(0xffffff), -0.12, 1.08, 0.82).rotation.x = Math.PI;
-    addMesh(g, new THREE.ConeGeometry(0.045, 0.12, 5), mat(0xffffff), 0.12, 1.08, 0.82).rotation.x = Math.PI;
-
-    g.userData.footL = footL;
-    g.userData.footR = footR;
-    g.userData.handL = armL;
-    g.userData.handR = armR;
-    g.userData.handLz = armL.position.z;
-    g.userData.handRz = armR.position.z;
+  /** 统一填充 scene.js 依赖的 Boss userData 契约 */
+  function bossContract(g, pal, bodyMat, darkMat, barY, footL, footR, handL, handR) {
+    g.userData.footL = footL || null;
+    g.userData.footR = footR || null;
+    g.userData.handL = handL || null;
+    g.userData.handR = handR || null;
+    if (handL) g.userData.handLz = handL.position.z;
+    if (handR) g.userData.handRz = handR.position.z;
     g.userData.transparent = false;
     g.userData.flashMats = [bodyMat, darkMat];
     g.userData.bodyMat = bodyMat;
     g.userData.baseColor = pal.body;
+    g.userData.barY = barY;
+    return g;
+  }
+
+  /* 轮 1 · 熔岩魔像（赤红）：方岩巨躯 + 独眼竖瞳 + 岩肩甲 + 熔岩炉口 + 跺步平脚 */
+  function makeBossGolem(pal) {
+    const g = new THREE.Group();
+    const bodyMat = mat(pal.body);
+    const darkMat = mat(pal.dark);
+    const lavaMat = mat(pal.belly, { emissive: 0xff5a10, emissiveIntensity: 0.5 });
+
+    // 方桶巨躯（缩放球体近似方岩）+ 发光熔岩腹甲 + 深色裂纹
+    const body = addMesh(g, new THREE.SphereGeometry(0.82, 20, 16), bodyMat, 0, 1.02, 0);
+    body.scale.set(1.22, 1.02, 1.0);
+    const belly = addMesh(g, new THREE.SphereGeometry(0.5, 16, 12), lavaMat, 0, 0.72, 0.58);
+    belly.scale.set(1.15, 0.62, 0.4);
+    addMesh(g, new THREE.BoxGeometry(0.09, 0.3, 0.07), darkMat, -0.18, 0.72, 0.75);
+    addMesh(g, new THREE.BoxGeometry(0.08, 0.22, 0.07), darkMat, 0.16, 0.66, 0.75);
+
+    // 独眼（白色大眼 + 竖长瞳，仅 1 颗瞳孔）+ 石眉横梁
+    const eye = addMesh(g, new THREE.SphereGeometry(0.3, 18, 14), mat(0xf5f2e8), 0, 1.4, 0.6);
+    eye.scale.set(1, 1, 0.6);
+    const pupil = addMesh(g, new THREE.SphereGeometry(0.115, 10, 8), mat(0x1a1420), 0, 1.4, 0.78);
+    pupil.scale.set(0.62, 1.4, 0.5);
+    g.userData.pupils = [pupil];
+    g.userData.pupilRest = [[0, 1.4, 0.78]];
+    addMesh(g, new THREE.BoxGeometry(0.78, 0.12, 0.14), darkMat, 0, 1.68, 0.58);
+
+    // 熔岩炉口（吐弹口，位于独眼与腹甲之间）
+    addMesh(g, new THREE.BoxGeometry(0.58, 0.16, 0.14),
+      mat(0x2a0d06, { emissive: 0xff4a08, emissiveIntensity: 0.7 }), 0, 1.06, 0.78);
+
+    // 头顶短钝岩角 ×2
+    const hornL = addMesh(g, new THREE.ConeGeometry(0.14, 0.38, 6), darkMat, -0.36, 1.9, -0.02);
+    hornL.rotation.z = 0.6;
+    const hornR = addMesh(g, new THREE.ConeGeometry(0.14, 0.38, 6), darkMat, 0.36, 1.9, -0.02);
+    hornR.rotation.z = -0.6;
+
+    // 岩石肩甲 + 粗短垂臂
+    const shoL = addMesh(g, new THREE.SphereGeometry(0.27, 12, 10), darkMat, -0.98, 1.28, 0);
+    shoL.scale.set(1.05, 0.75, 0.95);
+    const shoR = addMesh(g, new THREE.SphereGeometry(0.27, 12, 10), darkMat, 0.98, 1.28, 0);
+    shoR.scale.set(1.05, 0.75, 0.95);
+    const armL = addMesh(g, new THREE.SphereGeometry(0.2, 12, 10), bodyMat, -1.02, 0.8, 0.08);
+    armL.scale.set(0.85, 1.3, 0.85);
+    const armR = addMesh(g, new THREE.SphereGeometry(0.2, 12, 10), bodyMat, 1.02, 0.8, 0.08);
+    armR.scale.set(0.85, 1.3, 0.85);
+
+    // 跺步大平脚（行走摆动挂点；z 基线 0.08 与渲染层摆动基准一致）
+    const footL = addMesh(g, new THREE.SphereGeometry(0.3, 14, 12), darkMat, -0.45, 0.15, 0.08);
+    footL.scale.set(1.15, 0.5, 1.5);
+    const footR = addMesh(g, new THREE.SphereGeometry(0.3, 14, 12), darkMat, 0.45, 0.15, 0.08);
+    footR.scale.set(1.15, 0.5, 1.5);
+
+    return bossContract(g, pal, bodyMat, darkMat, 2.3, footL, footR, armL, armR);
+  }
+
+  /* 轮 2 · 暗夜蝠魔（暗紫）：瘦长悬浮躯 + 展开三角蝠翼 + 后掠弯角 + 獠牙 + 悬垂小脚 */
+  function makeBossBat(pal) {
+    const g = new THREE.Group();
+    const bodyMat = mat(pal.body);
+    const darkMat = mat(pal.dark);
+    const bellyMat = mat(pal.belly);
+
+    // 瘦长倒梨形躯干（重心高、下身收窄 → 悬浮感）+ 浅色胸腹
+    const body = addMesh(g, new THREE.SphereGeometry(0.55, 20, 16), bodyMat, 0, 1.3, 0);
+    body.scale.set(1.0, 1.45, 0.92);
+    const belly = addMesh(g, new THREE.SphereGeometry(0.32, 16, 12), bellyMat, 0, 1.1, 0.34);
+    belly.scale.set(1.0, 1.2, 0.6);
+
+    // 大蝠翼（两侧三角膜翼，尖端外撇朝下；handL/R 摆动模拟扇翼）
+    const wingL = addMesh(g, new THREE.ConeGeometry(0.62, 1.35, 3), darkMat, -0.85, 1.62, -0.02);
+    wingL.rotation.z = Math.PI / 2 + 0.35;
+    wingL.scale.z = 0.1;
+    const wingR = addMesh(g, new THREE.ConeGeometry(0.62, 1.35, 3), darkMat, 0.85, 1.62, -0.02);
+    wingR.rotation.z = -Math.PI / 2 - 0.35;
+    wingR.scale.z = 0.1;
+
+    // 圆头 + 后掠弯角 ×2
+    const head = addMesh(g, new THREE.SphereGeometry(0.33, 18, 14), bodyMat, 0, 1.92, 0.1);
+    head.scale.set(1.0, 0.95, 0.95);
+    const hornL = addMesh(g, new THREE.ConeGeometry(0.09, 0.48, 6), darkMat, -0.2, 2.3, -0.12);
+    hornL.rotation.set(-0.5, 0, 0.45);
+    const hornR = addMesh(g, new THREE.ConeGeometry(0.09, 0.48, 6), darkMat, 0.2, 2.3, -0.12);
+    hornR.rotation.set(-0.5, 0, -0.45);
+
+    // 大眼 + 怒眉
+    addTrackEyes(g, 1.94, 0.36, 0.13, 0.1, 0.048);
+    const browL = addMesh(g, new THREE.BoxGeometry(0.2, 0.05, 0.07), mat(0x1a1420), -0.13, 2.1, 0.42);
+    browL.rotation.z = 0.45;
+    const browR = addMesh(g, new THREE.BoxGeometry(0.2, 0.05, 0.07), mat(0x1a1420), 0.13, 2.1, 0.42);
+    browR.rotation.z = -0.45;
+
+    // 小嘴 + 獠牙 ×2（吐弹的嘴）
+    addMesh(g, new THREE.SphereGeometry(0.1, 10, 8), mat(0x2a1030), 0, 1.74, 0.4);
+    addMesh(g, new THREE.ConeGeometry(0.032, 0.1, 5), mat(0xffffff), -0.09, 1.68, 0.42).rotation.x = Math.PI;
+    addMesh(g, new THREE.ConeGeometry(0.032, 0.1, 5), mat(0xffffff), 0.09, 1.68, 0.42).rotation.x = Math.PI;
+
+    // 细尾尖刺（身后）
+    const tail = addMesh(g, new THREE.ConeGeometry(0.07, 0.5, 5), darkMat, 0, 1.2, -0.6);
+    tail.rotation.x = Math.PI / 2 + 0.35;
+
+    // 悬垂小脚（行走摆动挂点）
+    const footL = addMesh(g, new THREE.SphereGeometry(0.12, 10, 8), darkMat, -0.22, 0.5, 0.08);
+    footL.scale.set(0.9, 1.3, 0.9);
+    const footR = addMesh(g, new THREE.SphereGeometry(0.12, 10, 8), darkMat, 0.22, 0.5, 0.08);
+    footR.scale.set(0.9, 1.3, 0.9);
+
+    return bossContract(g, pal, bodyMat, darkMat, 2.55, footL, footR, wingL, wingR);
+  }
+
+  /* 轮 3 · 深渊海妖（深蓝）：穹顶头罩 + 大双眼 + 喙口 + 六触手（前两根随行走摆动） */
+  function makeBossKraken(pal) {
+    const g = new THREE.Group();
+    const bodyMat = mat(pal.body);
+    const darkMat = mat(pal.dark);
+    const bellyMat = mat(pal.belly);
+
+    // 圆顶头罩（章鱼 mantle）+ 头顶浅色斑纹
+    const dome = addMesh(g, new THREE.SphereGeometry(0.75, 22, 16), bodyMat, 0, 1.32, 0);
+    dome.scale.set(1.18, 1.0, 1.08);
+    const spot = addMesh(g, new THREE.SphereGeometry(0.3, 12, 10), bellyMat, 0, 1.88, -0.3);
+    spot.scale.set(1.5, 0.45, 1.0);
+
+    // 大双眼 + 怒眉
+    addTrackEyes(g, 1.22, 0.72, 0.28, 0.16, 0.07);
+    const browL = addMesh(g, new THREE.BoxGeometry(0.26, 0.06, 0.08), mat(0x1a1420), -0.28, 1.44, 0.74);
+    browL.rotation.z = 0.4;
+    const browR = addMesh(g, new THREE.BoxGeometry(0.26, 0.06, 0.08), mat(0x1a1420), 0.28, 1.44, 0.74);
+    browR.rotation.z = -0.4;
+
+    // 喙状嘴（尖端朝前，吐弹的嘴）
+    const beak = addMesh(g, new THREE.ConeGeometry(0.17, 0.3, 8), darkMat, 0, 0.88, 0.6);
+    beak.rotation.x = Math.PI / 2;
+
+    // 六触手：锥体下垂外撇（左侧 tilt 取正使尖端朝外）+ 末端卷球（前两根为行走摆动挂点）
+    function tentacle(x, z, tilt) {
+      const t = addMesh(g, new THREE.ConeGeometry(0.15, 0.85, 8), bodyMat, x, 0.6, z);
+      t.rotation.set(Math.PI, 0, tilt);
+      addMesh(g, new THREE.SphereGeometry(0.1, 8, 6), darkMat, x - Math.sin(tilt) * 0.4, 0.17, z + 0.1);
+      return t;
+    }
+    const footL = tentacle(-0.42, 0.08, 0.25);    // 前左（摆动）
+    const footR = tentacle(0.42, 0.08, -0.25);    // 前右（摆动）
+    tentacle(-0.72, -0.25, 0.45);
+    tentacle(0.72, -0.25, -0.45);
+    tentacle(-0.3, -0.62, 0.15);
+    tentacle(0.3, -0.62, -0.15);
+
+    return bossContract(g, pal, bodyMat, darkMat, 2.35, footL, footR);
+  }
+
+  /* 轮 4 · 荆棘魔王（墨绿）：环身尖刺的棘球 + 顶冠刺圈 + 獠牙大口 + V 形根须脚 */
+  function makeBossThorn(pal) {
+    const g = new THREE.Group();
+    const bodyMat = mat(pal.body);
+    const darkMat = mat(pal.dark);
+    const bellyMat = mat(pal.belly);
+
+    // 棘球身 + 浅色腹甲
+    const body = addMesh(g, new THREE.SphereGeometry(0.75, 20, 16), bodyMat, 0, 1.15, 0);
+    body.scale.set(1.12, 1.15, 1.06);
+    const belly = addMesh(g, new THREE.SphereGeometry(0.42, 16, 12), bellyMat, 0, 0.82, 0.56);
+    belly.scale.set(1.0, 0.85, 0.5);
+
+    // 环身尖刺两圈：中圈 10 根水平外指，上圈 8 根统一斜上外指
+    // （rotation.set(0, a, -(π/2-φ)) 经 Ry(a)·Rz(θ) 复合后锥尖统一朝外且上翘 φ）
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      const s = addMesh(g, new THREE.ConeGeometry(0.09, 0.34, 5), darkMat,
+        Math.cos(a) * 0.82, 1.12, Math.sin(a) * 0.78);
+      s.rotation.set(0, a, -Math.PI / 2);
+    }
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      const s = addMesh(g, new THREE.ConeGeometry(0.08, 0.3, 5), darkMat,
+        Math.cos(a) * 0.66, 1.62, Math.sin(a) * 0.62);
+      s.rotation.set(0, a, -Math.PI / 2 + 0.35);
+    }
+
+    // 顶冠刺圈（5 根朝上）+ 中央主刺
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      addMesh(g, new THREE.ConeGeometry(0.07, 0.32, 5), darkMat,
+        Math.cos(a) * 0.3, 2.05, Math.sin(a) * 0.28);
+    }
+    addMesh(g, new THREE.ConeGeometry(0.1, 0.45, 6), darkMat, 0, 2.18, 0);
+
+    // 怒眼 + 獠牙大口
+    addTrackEyes(g, 1.38, 0.7, 0.22, 0.14, 0.062);
+    const browL = addMesh(g, new THREE.BoxGeometry(0.22, 0.055, 0.08), mat(0x1a1420), -0.22, 1.58, 0.68);
+    browL.rotation.z = 0.4;
+    const browR = addMesh(g, new THREE.BoxGeometry(0.22, 0.055, 0.08), mat(0x1a1420), 0.22, 1.58, 0.68);
+    browR.rotation.z = -0.4;
+    const maw = addMesh(g, new THREE.SphereGeometry(0.22, 14, 10), mat(0x14300f), 0, 1.0, 0.68);
+    maw.scale.set(1.4, 0.62, 0.5);
+    addMesh(g, new THREE.ConeGeometry(0.04, 0.11, 5), mat(0xffffff), -0.13, 1.09, 0.8).rotation.x = Math.PI;
+    addMesh(g, new THREE.ConeGeometry(0.04, 0.11, 5), mat(0xffffff), 0.13, 1.09, 0.8).rotation.x = Math.PI;
+
+    // V 形根须脚（外撇圆柱，行走摆动挂点）
+    const footL = addMesh(g, new THREE.CylinderGeometry(0.12, 0.08, 0.6, 8), darkMat, -0.5, 0.3, 0.08);
+    footL.rotation.z = 0.55;
+    const footR = addMesh(g, new THREE.CylinderGeometry(0.12, 0.08, 0.6, 8), darkMat, 0.5, 0.3, 0.08);
+    footR.rotation.z = -0.55;
+
+    return bossContract(g, pal, bodyMat, darkMat, 2.55, footL, footR);
+  }
+
+  /* 轮 5 · 鎏金巨像（鎏金）：圆柱装甲躯干 + 发光核心 + 金冠头 + 监视器横缝眼 + 金属方脚 */
+  function makeBossColossus(pal) {
+    const g = new THREE.Group();
+    const bodyMat = mat(pal.body);
+    const darkMat = mat(pal.dark);
+    const coreMat = mat(pal.belly, { emissive: pal.belly, emissiveIntensity: 0.55 });
+
+    // 圆柱装甲躯干 + 上下装甲环
+    addMesh(g, new THREE.CylinderGeometry(0.55, 0.74, 1.2, 16), bodyMat, 0, 1.12, 0);
+    addMesh(g, new THREE.CylinderGeometry(0.76, 0.8, 0.14, 16), darkMat, 0, 0.56, 0);
+    addMesh(g, new THREE.CylinderGeometry(0.6, 0.58, 0.12, 16), darkMat, 0, 1.72, 0);
+
+    // 胸口发光核心 + 护罩圈（吐弹口）
+    addMesh(g, new THREE.SphereGeometry(0.2, 14, 12), coreMat, 0, 1.26, 0.58);
+    addMesh(g, new THREE.TorusGeometry(0.24, 0.035, 8, 16), darkMat, 0, 1.26, 0.58);
+
+    // 小圆头 + 金冠三尖（无瞳孔：横缝监视器眼代替）
+    const head = addMesh(g, new THREE.SphereGeometry(0.3, 16, 12), bodyMat, 0, 2.0, 0.05);
+    head.scale.set(1.05, 0.9, 0.95);
+    addMesh(g, new THREE.BoxGeometry(0.44, 0.07, 0.07),
+      mat(0x301a04, { emissive: pal.belly, emissiveIntensity: 0.8 }), 0, 2.02, 0.32);
+    addMesh(g, new THREE.ConeGeometry(0.07, 0.3, 5), darkMat, -0.2, 2.4, 0);
+    addMesh(g, new THREE.ConeGeometry(0.09, 0.42, 5), darkMat, 0, 2.46, 0);
+    addMesh(g, new THREE.ConeGeometry(0.07, 0.3, 5), darkMat, 0.2, 2.4, 0);
+
+    // 肩甲方块 + 活塞臂（上臂圆柱 + 腕球）
+    addMesh(g, new THREE.BoxGeometry(0.34, 0.24, 0.36), darkMat, -0.82, 1.58, 0);
+    addMesh(g, new THREE.BoxGeometry(0.34, 0.24, 0.36), darkMat, 0.82, 1.58, 0);
+    const armL = addMesh(g, new THREE.CylinderGeometry(0.13, 0.16, 0.72, 10), bodyMat, -0.86, 1.0, 0.08);
+    const armR = addMesh(g, new THREE.CylinderGeometry(0.13, 0.16, 0.72, 10), bodyMat, 0.86, 1.0, 0.08);
+    addMesh(g, new THREE.SphereGeometry(0.17, 12, 10), darkMat, -0.86, 0.6, 0.08);
+    addMesh(g, new THREE.SphereGeometry(0.17, 12, 10), darkMat, 0.86, 0.6, 0.08);
+
+    // 金属方脚（扁盒，行走摆动挂点）
+    const footL = addMesh(g, new THREE.BoxGeometry(0.5, 0.24, 0.68), darkMat, -0.42, 0.14, 0.08);
+    const footR = addMesh(g, new THREE.BoxGeometry(0.5, 0.24, 0.68), darkMat, 0.42, 0.14, 0.08);
+
+    return bossContract(g, pal, bodyMat, darkMat, 2.7, footL, footR, armL, armR);
+  }
+
+  /** 按轮次取造型（tier-1 对 5 取模；造型与 bossPalette 配色同序绑定，前 5 轮互不相同） */
+  const BOSS_FORMS = [
+    makeBossGolem,    // 轮 1 · 赤红 · 熔岩魔像
+    makeBossBat,      // 轮 2 · 暗紫 · 暗夜蝠魔
+    makeBossKraken,   // 轮 3 · 深蓝 · 深渊海妖
+    makeBossThorn,    // 轮 4 · 墨绿 · 荆棘魔王
+    makeBossColossus, // 轮 5 · 鎏金 · 鎏金巨像
+  ];
+  function makeBossMesh(tier) {
+    const i = (Math.max(1, tier | 0) - 1) % BOSS_FORMS.length;
+    const g = BOSS_FORMS[i](COLORS.bossPalette[i % COLORS.bossPalette.length]);
+    g.userData.formId = i;   // 造型编号：冒烟测试据此验证「轮次 → 造型」差异化与循环
     return g;
   }
 
